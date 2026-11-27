@@ -170,10 +170,24 @@ int main() {
     auto loaded=loadConfig(temp/"settings.ini");
     check(near(loaded.horizontalSpeed,420) && near(loaded.deadzone,0.07) && loaded.invertY && !loaded.vsync,"settings round trip");
     check(loaded.curve==ResponseCurve::ReverseS && near(loaded.curveStrength,0.75),"response curve and strength round trip");
+    for(int width:{1920,2560}) for(bool fullscreen:{false,true}) {
+        Config display;display.resolutionWidth=width;display.resolutionHeight=width==1920?1080:1440;display.fullscreen=fullscreen;
+        check(saveConfig(temp/"settings.ini",display),"save display settings");
+        const auto saved=loadConfig(temp/"settings.ini");
+        check(saved.resolutionWidth==width && saved.resolutionHeight==display.resolutionHeight && saved.fullscreen==fullscreen,"resolution and window/fullscreen mode round trip");
+    }
     { std::ofstream f(temp/"settings.ini"); f<<"horizontal_speed=-10\ndeadzone=9\nduration=0\nunknown=100\n"; }
     loaded=loadConfig(temp/"settings.ini");
     check(near(loaded.horizontalSpeed,30) && near(loaded.deadzone,0.4) && loaded.duration==15,"invalid config bounded safely");
     check(loaded.curve==ResponseCurve::Linear && near(loaded.curveStrength,0.5),"legacy settings retain linear behavior");
+    check(loaded.resolutionWidth==1920 && loaded.resolutionHeight==1080 && !loaded.fullscreen,"legacy settings default to 1080p windowed");
+    for(auto size:{std::pair{0,0},std::pair{1920,1440},std::pair{3840,2160},std::pair{-1,1080}}) {
+        Config display;display.resolutionWidth=size.first;display.resolutionHeight=size.second;display.sanitize();
+        check(display.resolutionWidth==1920 && display.resolutionHeight==1080,"unsupported resolution pairs fall back together");
+    }
+    {std::ofstream f(temp/"settings.ini");f<<"resolution_width=1234\nresolution_height=999\nfullscreen=1\n";}
+    loaded=loadConfig(temp/"settings.ini");
+    check(loaded.resolutionWidth==1920 && loaded.resolutionHeight==1080 && loaded.fullscreen,"invalid persisted resolution is sanitized independently of fullscreen");
     { std::ofstream f(temp/"settings.ini"); f<<"response_curve=99\ncurve_strength=8\n"; }
     loaded=loadConfig(temp/"settings.ini");
     check(loaded.curve==ResponseCurve::Linear && near(loaded.curveStrength,1),"invalid curve falls back and strength is bounded");

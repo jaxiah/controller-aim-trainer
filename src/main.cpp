@@ -23,15 +23,15 @@ std::string speedNumber(float value) { if(std::abs(value)<0.05f) value=0;return 
 float axis(Sint16 value) { return value<0?value/32768.0f:value/32767.0f; }
 std::filesystem::path utf8Path(const char* value) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(value))); }
 enum class Screen { Home, Settings, Countdown, Playing, Paused, Results };
-constexpr int settingCount=11;
-constexpr float settingTop=160,settingStep=38;
+constexpr int settingCount=13;
+constexpr float settingTop=160,settingStep=32,settingHeight=29;
 struct Input {
     bool up{},down{},left{},right{},confirm{},back{},restart{},fire{},click{};
     float mouseX{},mouseY{},deltaX{},deltaY{};
 };
 class App {
 public:
-    App(const std::filesystem::path& data,bool smoke) : data_(data),smoke_(smoke) {}
+    App(const std::filesystem::path& data,bool smoke,bool profile=false) : data_(data),smoke_(smoke),profile_(profile) {}
     ~App() {
         if(pad_) SDL_CloseGamepad(pad_);
         if(audio_) SDL_DestroyAudioStream(audio_);
@@ -44,7 +44,7 @@ private:
     void scanPads();
     Input input();
     void update(Input& input,double seconds);
-    void draw();
+    void draw(bool capturePresentation=false);
     void drawHome();
     void drawSettings();
     void drawCurve();
@@ -59,6 +59,9 @@ private:
     void shot();
     void sound(bool hit);
     void saveSettings();
+    bool applyDisplay(const Config& settings);
+    void changeDisplay(Config settings);
+    void restoreDefaults();
     void adjust(int direction);
     void backdrop(float opacity=0.94f);
     void header(const char* section);
@@ -66,9 +69,11 @@ private:
     void handleClick(Input& input);
     void smokeStep();
     void verifyInput();
+    void verifyDisplay();
+    int profile();
     bool inside(float x,float y,float w,float h) const { return mouse_.x>=x && mouse_.x<x+w && mouse_.y>=y && mouse_.y<y+h; }
     std::filesystem::path data_;
-    bool smoke_{},running_=true,pausedCountdown_=false,focused_=true;
+    bool smoke_{},profile_{},running_=true,pausedCountdown_=false,focused_=true;
     TriggerLatch trigger_;
     SDL_Window* window_{};
     SDL_Gamepad* pad_{};
@@ -89,15 +94,17 @@ private:
 };
 void App::init() {
     config_=loadConfig(data_/"settings.ini"); records_=loadRecords(data_/"history.csv");
-    window_=SDL_CreateWindow("Joystick | Controller aim training",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    window_=SDL_CreateWindow("Joystick | Controller aim training",config_.resolutionWidth,config_.resolutionHeight,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(!window_) throw std::runtime_error(SDL_GetError());
     SDL_SetWindowMinimumSize(window_,960,540);
+    if(!applyDisplay(config_)) {config_.fullscreen=false;applyDisplay(config_);}
     renderer_=std::make_unique<Renderer>(); renderer_->init(window_,smoke_); renderer_->vsync(config_.vsync);
+    renderer_->resolution(config_.resolutionWidth,config_.resolutionHeight);
     SDL_AudioSpec spec{}; spec.format=SDL_AUDIO_F32;spec.channels=1;spec.freq=48000;
     audio_=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
     if(audio_) SDL_ResumeAudioStreamDevice(audio_); else SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,"Audio unavailable: %s",SDL_GetError());
     scanPads(); session_.reset(Mode::Gridshot,config_);
-    if(smoke_) verifyInput();
+    if(smoke_) {verifyInput();verifyDisplay();}
     SDL_Log("App initialized; settings: %s",data_.string().c_str());
 }
 void App::scanPads() {
@@ -126,7 +133,7 @@ void App::resume() {
     session_.resume(); screen_=pausedCountdown_?Screen::Countdown:Screen::Playing; setCapture();
 }
 Input App::input() {
-    Input in; SDL_Event e;
+    Input in; SDL_Event e;bool displayChanged=false;
     while(SDL_PollEvent(&e)) {
         if(e.type==SDL_EVENT_QUIT) running_=false;
         else if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_WINDOW_MINIMIZED) { focused_=false; pause("Window inactive"); setCapture(); }
@@ -137,6 +144,9 @@ Input App::input() {
             SDL_Log("Controller disconnected"); pause("Controller disconnected - reconnect, then resume");scanPads();
         }
         else if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+            if(e.key.key==SDLK_F11 || (e.key.key==SDLK_RETURN && (e.key.mod&SDL_KMOD_ALT))) {
+                Config next=config_;next.fullscreen=!next.fullscreen;changeDisplay(next);displayChanged=true;continue;
+            }
             switch(e.key.key) {
             case SDLK_UP: case SDLK_W: in.up=true;break;
             case SDLK_DOWN: case SDLK_S: in.down=true;break;
@@ -145,7 +155,6 @@ Input App::input() {
             case SDLK_RETURN: case SDLK_SPACE: in.confirm=true;break;
             case SDLK_ESCAPE: in.back=true;break;
             case SDLK_R: in.restart=true;break;
-            case SDLK_F11: SDL_SetWindowFullscreen(window_,!(SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN));break;
             case SDLK_F12: screenshot_=data_/"screenshot.bmp";break;
             default: break;
             }
@@ -178,6 +187,7 @@ Input App::input() {
             if(in.up||in.down||in.left||in.right) navCooldown_=0.22;
         }
     } else rawStick_={};
+    if(displayChanged) {in.deltaX=in.deltaY=0;in.fire=in.click=false;}
     return in;
 }
 void App::beginRound(Mode mode) {
@@ -187,6 +197,37 @@ void App::beginRound(Mode mode) {
 void App::saveSettings() {
     config_.sanitize();
     if(!saveConfig(data_/"settings.ini",config_)) { notice_="Could not save settings";SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Cannot save settings"); }
+}
+bool App::applyDisplay(const Config& settings) {
+    auto failed=[&]() {
+        notice_="Display change failed: "+std::string(SDL_GetError());
+        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO,"%s",notice_.c_str());return false;
+    };
+    if(!SDL_SetWindowFullscreenMode(window_,nullptr)) return failed();
+    const bool wasFullscreen=(SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN)!=0;
+    if(wasFullscreen!=settings.fullscreen) {
+        if(!SDL_SetWindowFullscreen(window_,settings.fullscreen) || !SDL_SyncWindow(window_)) return failed();
+    }
+    if(!settings.fullscreen) {
+        if((SDL_GetWindowFlags(window_)&SDL_WINDOW_MAXIMIZED) && !SDL_RestoreWindow(window_)) return failed();
+        if(!SDL_SetWindowSize(window_,settings.resolutionWidth,settings.resolutionHeight) || !SDL_SyncWindow(window_)) return failed();
+        SDL_SetWindowPosition(window_,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);
+    }
+    if(((SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN)!=0)!=settings.fullscreen) return failed();
+    if(renderer_) renderer_->resolution(settings.resolutionWidth,settings.resolutionHeight);
+    setCapture();
+    int w=0,h=0;SDL_GetWindowSizeInPixels(window_,&w,&h);
+    SDL_Log("Display applied: render=%dx%d; mode=%s; windowPixels=%dx%d",settings.resolutionWidth,settings.resolutionHeight,settings.fullscreen?"fullscreen":"windowed",w,h);
+    return true;
+}
+void App::changeDisplay(Config settings) {
+    settings.sanitize();notice_.clear();
+    if(applyDisplay(settings)) config_=settings;
+    else {const auto failure=notice_;applyDisplay(config_);notice_=failure;}
+    saveSettings();
+}
+void App::restoreDefaults() {
+    changeDisplay(Config{});renderer_->vsync(config_.vsync);
 }
 void App::finish() {
     screen_=Screen::Results;angularVelocity_={};selection_=0;setCapture();
@@ -222,6 +263,11 @@ void App::adjust(int direction) {
     case 8: config_.volume+=direction*0.05f;break;
     case 9: config_.invertY=!config_.invertY;break;
     case 10: config_.vsync=!config_.vsync;renderer_->vsync(config_.vsync);break;
+    case 11: {
+        Config next=config_;next.resolutionWidth=config_.resolutionWidth==1920?2560:1920;next.resolutionHeight=next.resolutionWidth==1920?1080:1440;
+        changeDisplay(next);return;
+    }
+    case 12: {Config next=config_;next.fullscreen=!next.fullscreen;changeDisplay(next);return;}
     default: break;
     }
     config_.sanitize();saveSettings();
@@ -234,9 +280,9 @@ void App::handleClick(Input& in) {
         else if(inside(72,548,240,56)) {selection_=2;in.confirm=true;}
         else if(inside(334,548,160,56)) {selection_=3;in.confirm=true;}
     } else if(screen_==Screen::Settings) {
-        for(int i=0;i<settingCount;++i) if(inside(72,settingTop+i*settingStep,710,34)) { selection_=i;adjust(mouse_.x<625?-1:1); }
+        for(int i=0;i<settingCount;++i) if(inside(72,settingTop+i*settingStep,710,settingHeight)) { selection_=i;adjust(mouse_.x<625?-1:1); }
         if(inside(72,620,240,52)) in.back=true;
-        if(inside(334,620,220,52)) {config_=Config{};renderer_->vsync(config_.vsync);saveSettings();}
+        if(inside(334,620,220,52)) restoreDefaults();
     } else if(screen_==Screen::Paused) {
         for(int i=0;i<4;++i) if(inside(440,320+i*66.0f,400,52)) {selection_=i;in.confirm=true;}
     } else if(screen_==Screen::Results) {
@@ -261,7 +307,7 @@ void App::update(Input& in,double seconds) {
     } else if(screen_==Screen::Settings) {
         selection_=(selection_+nav+settingCount)%settingCount;
         if(in.left) adjust(-1);if(in.right) adjust(1);if(in.confirm && (selection_==3 || selection_>=9)) adjust(1);
-        if(in.restart) {config_=Config{};renderer_->vsync(config_.vsync);saveSettings();}
+        if(in.restart) restoreDefaults();
         if(in.back) {screen_=settingsReturn_;selection_=0;saveSettings();}
     } else if(screen_==Screen::Playing || screen_==Screen::Countdown) {
         if(in.back) {pause("Take a breath. Pick up where you left off.");return;}
@@ -332,16 +378,16 @@ void App::drawHome() {
 void App::drawSettings() {
     auto& r=*renderer_;backdrop();header("SETTINGS");
     r.text(72,110,"Find your feel.",34);r.text(810,124,"INPUT MONITOR",15,teal);
-    const std::array<std::string,settingCount> labels={"Horizontal max speed","Vertical max speed","Radial deadzone","Response curve","Curve strength","Horizontal FOV","Target size","Round duration","Sound volume","Invert vertical aim","VSync"};
-    const std::array<std::string,settingCount> values={number(config_.horizontalSpeed)+" deg/s",number(config_.verticalSpeed)+" deg/s",number(config_.deadzone*100)+" %",curveName(config_.curve),config_.curve==ResponseCurve::Linear?"N/A":number(config_.curveStrength*100)+" %",number(config_.fov)+" deg",number(config_.targetScale*100)+" %",number(config_.duration)+" sec",number(config_.volume*100)+" %",config_.invertY?"ON":"OFF",config_.vsync?"ON":"OFF"};
+    const std::array<std::string,settingCount> labels={"Horizontal max speed","Vertical max speed","Radial deadzone","Response curve","Curve strength","Horizontal FOV","Target size","Round duration","Sound volume","Invert vertical aim","VSync","Resolution","Fullscreen"};
+    const std::array<std::string,settingCount> values={number(config_.horizontalSpeed)+" deg/s",number(config_.verticalSpeed)+" deg/s",number(config_.deadzone*100)+" %",curveName(config_.curve),config_.curve==ResponseCurve::Linear?"N/A":number(config_.curveStrength*100)+" %",number(config_.fov)+" deg",number(config_.targetScale*100)+" %",number(config_.duration)+" sec",number(config_.volume*100)+" %",config_.invertY?"ON":"OFF",config_.vsync?"ON":"OFF",number(config_.resolutionWidth)+" x "+number(config_.resolutionHeight),config_.fullscreen?"ON":"OFF"};
     for(int i=0;i<settingCount;++i) {
         const float y=settingTop+i*settingStep;const bool selected=selection_==i,disabled=i==4 && config_.curve==ResponseCurve::Linear;
-        r.rect(72,y,710,34,selected?Color{0.09f,0.16f,0.18f}:Color{0.04f,0.07f,0.09f});
-        if(selected) r.rect(72,y,3,34,teal);
-        r.text(92,y+3,labels[i],18,selected && !disabled?white:muted);
-        if(!disabled) r.text(559,y+3,"<",18,selected?teal:muted);
-        r.centered(655,y+3,values[i],18,selected && !disabled?white:muted);
-        if(!disabled) r.text(748,y+3,">",18,selected?teal:muted);
+        r.rect(72,y,710,settingHeight,selected?Color{0.09f,0.16f,0.18f}:Color{0.04f,0.07f,0.09f});
+        if(selected) r.rect(72,y,3,settingHeight,teal);
+        r.text(92,y+2,labels[i],17,selected && !disabled?white:muted);
+        if(!disabled) r.text(559,y+2,"<",17,selected?teal:muted);
+        r.centered(655,y+2,values[i],17,selected && !disabled?white:muted);
+        if(!disabled) r.text(748,y+2,">",17,selected?teal:muted);
     }
     const float cx=1014,cy=234,radius=64;
     r.ring(cx,cy,radius,1,{0.22f,0.3f,0.34f});r.ring(cx,cy,radius*config_.deadzone,1,orange);
@@ -356,7 +402,7 @@ void App::drawSettings() {
     drawCurve();
     r.text(72,586,"Size & duration apply next round. Other settings apply now.",14,muted);
     button(11,72,620,240,"B / ESC   Back",true);button(12,334,620,220,"Restore defaults",false);
-    r.text(640,635,"D-PAD  Adjust    X  Defaults    Saved automatically",14,muted);
+    r.text(640,635,"D-PAD Adjust   X Defaults   ALT+ENTER Fullscreen",13,muted);
 }
 void App::drawCurve() {
     auto& r=*renderer_;
@@ -438,7 +484,7 @@ void App::drawResults() {
     button(0,72,568,270,"A / R   Train again",selection_==0);button(1,366,568,240,"B   Main menu",selection_==1);
     r.text(72,662,notice_.empty()?"Saved locally. Focus on clean hits before chasing speed.":notice_,15,muted);
 }
-void App::draw() {
+void App::draw(bool capturePresentation) {
     auto& r=*renderer_;r.begin();r.room();
     for(const auto& t:session_.targets()) r.sphere(t.position,t.radius,session_.mode()==Mode::Gridshot?teal:Color{0.35f,0.83f,1});
     switch(screen_) {
@@ -451,7 +497,8 @@ void App::draw() {
     case Screen::Paused:drawPause();break;
     case Screen::Results:drawResults();break;
     }
-    const bool rendered=r.render(camera_,config_.fov,screenshot_);if(rendered) screenshot_.clear();
+    if(!notice_.empty()) {r.rect(0,115,1280,36,{0.08f,0.04f,0.02f,0.95f});r.centered(640,121,notice_,16,orange);}
+    const bool rendered=r.render(camera_,config_.fov,screenshot_,capturePresentation);if(rendered) screenshot_.clear();
 }
 void App::verifyInput() {
     auto ensure=[](bool condition,const char* description) {if(!condition) throw std::runtime_error(std::string("Input check: ")+description);};
@@ -502,7 +549,7 @@ void App::verifyInput() {
     mouse_={700,settingTop+4*settingStep+10};update(settingClick,0.016);
     ensure(selection_==4 && std::abs(config_.curveStrength-0.60f)<0.001f,"mouse strength row changes curve strength");
     key(SDLK_R);ensure(config_.curve==ResponseCurve::Linear && config_.curveStrength==0.5f,"restore defaults resets curve and strength");
-    selection_=0;key(SDLK_UP);ensure(selection_==10,"settings navigation includes the final VSync row");
+    selection_=0;key(SDLK_UP);ensure(selection_==12,"settings navigation includes the final Fullscreen row");
     key(SDLK_DOWN);ensure(selection_==0,"settings navigation wraps to first row");
     key(SDLK_ESCAPE);ensure(screen_==Screen::Home,"back exits settings");
     config_=original;saveSettings();session_.reset(Mode::Gridshot,config_);camera_={};selection_=0;focused_=true;setCapture();
@@ -559,6 +606,17 @@ void App::verifyInput() {
     ensure(std::abs(angularVelocity_.x-280)<0.1f && std::abs(angularVelocity_.y-40)<0.01f,"measured velocity combines actual mouse and stick rotation");
     SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHTX,0);
     pump();ensure(angularVelocity_.x==0 && angularVelocity_.y==0,"releasing stick clears velocity next frame");
+    // Use only the normal event loop here, without the test pump's explicit
+    // SDL_UpdateJoysticks, to check that fresh axis state is used this frame.
+    for(const Sint16 value:{Sint16{32767},Sint16{0},Sint16{-32768},Sint16{0}}) {
+        ensure(SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHTX,value),"set step-response axis");
+        const float before=camera_.yaw;
+        auto current=input();update(current,1.0/144.0);
+        const float expected=value>0?360.0f:value<0?-360.0f:0.0f;
+        ensure(std::abs(angularVelocity_.x-expected)<0.01f,"normal event loop applies stick start/stop/reversal in current update");
+        ensure(std::abs(camera_.yaw-before-radians(expected/144.0f))<radians(0.001f),"camera displacement follows current stick without residual motion");
+    }
+    SDL_Log("INPUT RESPONSE PASS: normal poll applies virtual stick start, stop and reversal in the current update; physical device latency unmeasured");
     camera_={0,radians(84)};
     SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHTY,-32768);pump(0.1);
     ensure(std::abs(angularVelocity_.y-10)<0.01f,"HUD measures partial movement into pitch limit");
@@ -593,6 +651,79 @@ void App::verifyInput() {
     SDL_Log("VELOCITY PASS: measured axes, mouse + stick, release, pitch clamp, pause, resume, restart, results");
     SDL_Log("CURVE PASS: five actual gamepad velocities, radial diagonal, keyboard/mouse/gamepad settings, strength, defaults, persistence");
 }
+void App::verifyDisplay() {
+    auto ensure=[](bool ok,const char* description) {if(!ok) throw std::runtime_error(std::string("Display check: ")+description);};
+    const Config original=config_;
+    Config base=config_;base.resolutionWidth=1920;base.resolutionHeight=1080;base.fullscreen=false;
+    changeDisplay(base);screen_=Screen::Settings;selection_=11;setCapture();
+    auto key=[&](SDL_Keycode code,SDL_Keymod mod=SDL_KMOD_NONE,bool repeat=false) {
+        SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.key=code;event.key.mod=mod;event.key.repeat=repeat;SDL_PushEvent(&event);
+        auto in=input();update(in,0);return in;
+    };
+    auto snapshot=[&](const char* filename,int width,int height,bool presented=false) {
+        screenshot_=data_/filename;
+        if(SDL_GetWindowFlags(window_)&SDL_WINDOW_MINIMIZED) {SDL_RestoreWindow(window_);SDL_SyncWindow(window_);}
+        for(int i=0;i<10 && !screenshot_.empty();++i) {draw(presented);if(!screenshot_.empty()) SDL_Delay(10);}
+        ensure(screenshot_.empty(),"GPU produced a frame after window change");
+        auto* surface=SDL_LoadBMP((data_/filename).string().c_str());ensure(surface!=nullptr,"read back screenshot");
+        const bool sizeMatches=surface->w==width && surface->h==height;
+        if(presented) {
+            Uint8 red=255,green=255,blue=255,alpha=0;
+            ensure(SDL_ReadSurfacePixel(surface,width/2,0,&red,&green,&blue,&alpha),"read letterbox pixel");
+            ensure(red==0 && green==0 && blue==0,"presentation clears letterbox to black");
+        }
+        SDL_DestroySurface(surface);ensure(sizeMatches,"actual screenshot matches selected render resolution");
+    };
+    snapshot("16-display-1080p.bmp",1920,1080);
+    key(SDLK_RIGHT);
+    ensure(config_.resolutionWidth==2560 && config_.resolutionHeight==1440,"resolution row applies 1440p");
+    ensure(loadConfig(data_/"settings.ini").resolutionWidth==2560,"resolution row saves to disk");
+    snapshot("17-display-1440p.bmp",2560,1440);
+    auto in=key(SDLK_RETURN,SDL_KMOD_LALT);
+    ensure(!in.confirm && config_.fullscreen && selection_==11 && config_.resolutionWidth==2560,"left Alt+Enter enters fullscreen without confirming resolution row");
+    ensure((SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN) && SDL_GetWindowFullscreenMode(window_)==nullptr,"actual fullscreen uses desktop borderless mode");
+    ensure(loadConfig(data_/"settings.ini").fullscreen,"hotkey persists fullscreen state");
+    key(SDLK_RETURN,SDL_KMOD_LALT,true);ensure(config_.fullscreen,"repeated Alt+Enter is ignored");
+    snapshot("19-fullscreen-1440p.bmp",2560,1440);
+    key(SDLK_LEFT);ensure(config_.fullscreen && config_.resolutionWidth==1920,"resolution changes while remaining fullscreen");
+    snapshot("18-fullscreen-1080p.bmp",1920,1080);
+    key(SDLK_RIGHT);key(SDLK_RETURN,SDL_KMOD_RALT);
+    ensure(!config_.fullscreen && !(SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN),"right Alt+Enter restores windowed mode");
+    int w=0,h=0;SDL_GetWindowSize(window_,&w,&h);
+    ensure(w==2560 && h==1440,"windowed restore uses the selected dimensions");
+    key(SDLK_F11);ensure(config_.fullscreen,"F11 retains fullscreen compatibility");
+    key(SDLK_F11);ensure(!config_.fullscreen,"F11 also restores windowed mode");
+    selection_=12;key(SDLK_RETURN);ensure(config_.fullscreen,"fullscreen settings row enables fullscreen");
+    key(SDLK_RETURN);ensure(!config_.fullscreen,"fullscreen settings row disables fullscreen");
+    // The same scaled coordinates used for physical mouse events reach the row.
+    SDL_SetWindowSize(window_,1000,700);SDL_SyncWindow(window_);
+    const auto center=renderer_->canvasPoint(500,350),bar=renderer_->canvasPoint(500,0);
+    ensure(std::abs(center.x-640)<0.001f && std::abs(center.y-360)<0.001f && bar.y<0,"letterboxed window has correct center and excludes black bars");
+    snapshot("20-letterbox-presented.bmp",1000,700,true);
+    constexpr float scale=1000.0f/1280;
+    mouse_=renderer_->canvasPoint(700*scale,(700-720*scale)/2+(settingTop+11*settingStep+10)*scale);
+    Input clicked{};clicked.click=true;update(clicked,0);
+    ensure(selection_==11 && config_.resolutionWidth==1920,"mouse hit testing after resize adjusts resolution row");
+    SDL_VirtualJoystickDesc desc;SDL_INIT_INTERFACE(&desc);desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes=SDL_GAMEPAD_AXIS_COUNT;desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
+    desc.axis_mask=(1u<<SDL_GAMEPAD_AXIS_COUNT)-1;desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;desc.name="Joystick display verification";
+    const auto id=SDL_AttachVirtualJoystick(&desc);ensure(id!=0,"attach display test controller");SDL_UpdateJoysticks();
+    auto* joystick=SDL_OpenJoystick(id);ensure(joystick!=nullptr,"open display test joystick");
+    auto* physical=pad_;pad_=SDL_OpenGamepad(id);ensure(pad_!=nullptr,"open display test gamepad");
+    auto press=[&](SDL_GamepadButton button) {
+        SDL_SetJoystickVirtualButton(joystick,button,true);SDL_UpdateJoysticks();auto down=input();update(down,0);
+        SDL_SetJoystickVirtualButton(joystick,button,false);SDL_UpdateJoysticks();auto up=input();update(up,0);
+    };
+    press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);ensure(config_.resolutionWidth==2560,"gamepad changes resolution");
+    press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);ensure(selection_==12,"gamepad selects fullscreen row");
+    press(SDL_GAMEPAD_BUTTON_SOUTH);ensure(config_.fullscreen,"gamepad enables fullscreen");
+    press(SDL_GAMEPAD_BUTTON_SOUTH);ensure(!config_.fullscreen,"gamepad disables fullscreen");
+    SDL_CloseJoystick(joystick);ensure(SDL_DetachVirtualJoystick(id),"detach display test controller");
+    auto removed=input();update(removed,0);if(pad_) SDL_CloseGamepad(pad_);pad_=physical;scanPads();
+    key(SDLK_R);ensure(!config_.fullscreen && config_.resolutionWidth==1920,"defaults restore 1080p windowed");
+    config_=original;ensure(applyDisplay(config_),"restore initial display after checks");saveSettings();screen_=Screen::Home;selection_=0;setCapture();
+    SDL_Log("DISPLAY PASS: 1080p/1440p render sizes, fullscreen settings, Alt+Enter both sides/repeat/consume, F11, window restore, persistence, letterbox pixels, mouse coordinates, gamepad settings, defaults");
+}
 void App::smokeStep() {
     if(frame_==3) screenshot_=data_/"01-home.bmp";
     if(frame_==5) {screen_=Screen::Settings;selection_=2;screenshot_=data_/"02-settings.bmp";}
@@ -610,10 +741,13 @@ void App::smokeStep() {
     if(frame_==26) running_=false;
 }
 int App::run() {
+    if(profile_) return profile();
     Uint64 last=SDL_GetPerformanceCounter();
     while(running_) {
-        const Uint64 now=SDL_GetPerformanceCounter();const double seconds=static_cast<double>(now-last)/SDL_GetPerformanceFrequency();last=now;
+        // Apply GPU/presentation backpressure before polling fresh device state.
+        renderer_->waitForFrame();
         auto in=input();
+        const Uint64 now=SDL_GetPerformanceCounter();const double seconds=static_cast<double>(now-last)/SDL_GetPerformanceFrequency();last=now;
         if(smoke_) {smokeStep();in={};} else update(in,seconds);
         if(!running_) break;
         draw();++frame_;
@@ -625,16 +759,60 @@ int App::run() {
     }
     saveSettings();return 0;
 }
+int App::profile() {
+    const Config original=config_;
+    std::ofstream csv(data_/"frame-profile.csv");if(!csv) throw std::runtime_error("Cannot create frame profile");
+    csv<<"vsync_requested,present_mode,frames_in_flight,wait_before_input,frame,frame_ms,pre_input_wait_ms,input_ms,input_to_submit_ms,acquire_after_input_ms,encode_ms,submit_ms\n";
+    const auto display=SDL_GetDisplayForWindow(window_);
+    const auto* mode=SDL_GetCurrentDisplayMode(display);
+    SDL_Log("PROFILE ENV: SDL=%d; render=%dx%d; fullscreen=%d; displayHz=%.3f; warmup=60; samples=240; Sixshot fixed seed; CPU timings only",
+        SDL_GetVersion(),config_.resolutionWidth,config_.resolutionHeight,config_.fullscreen,mode?mode->refresh_rate:0);
+    auto elapsed=[](Uint64 a,Uint64 b) {return 1000.0*(b-a)/SDL_GetPerformanceFrequency();};
+    auto percentile=[](std::vector<double> values,double q) {std::sort(values.begin(),values.end());return values[static_cast<size_t>((values.size()-1)*q)];};
+    struct Schedule {Uint32 depth;bool early;};
+    for(bool vsync:{true,false}) for(const auto schedule:{Schedule{2,false},Schedule{1,false},Schedule{1,true}}) {
+        renderer_->framesInFlight(schedule.depth);renderer_->vsync(vsync);
+        session_=Session(1234);config_.duration=300;session_.reset(Mode::Sixshot,config_);session_.start();camera_={};
+        std::vector<double> frames,ages,acquires,encodes;
+        Uint64 last=SDL_GetPerformanceCounter();
+        for(int frame=0;frame<300 && running_;++frame) {
+            const auto start=SDL_GetPerformanceCounter();
+            if(schedule.early) renderer_->waitForFrame();
+            const auto polling=SDL_GetPerformanceCounter();
+            input();const auto sampled=SDL_GetPerformanceCounter();
+            if(!running_) break;
+            // Fixed scene and neutral input make schedule comparisons reproducible.
+            screen_=Screen::Playing;rawStick_={};Input neutral{};
+            update(neutral,static_cast<double>(sampled-last)/SDL_GetPerformanceFrequency());last=sampled;
+            draw();const auto end=SDL_GetPerformanceCounter();const auto& metrics=renderer_->frameMetrics();
+            if(metrics.submittedAt==0) {SDL_RestoreWindow(window_);SDL_SyncWindow(window_);continue;}
+            if(frame<60) continue;
+            const double frameMs=elapsed(start,end),ageMs=elapsed(sampled,metrics.submittedAt);
+            frames.push_back(frameMs);ages.push_back(ageMs);acquires.push_back(metrics.acquireMs);encodes.push_back(metrics.encodeMs);
+            csv<<vsync<<','<<renderer_->presentModeName()<<','<<schedule.depth<<','<<schedule.early<<','<<frame-60<<','
+               <<frameMs<<','<<elapsed(start,polling)<<','<<elapsed(polling,sampled)<<','<<ageMs<<','<<metrics.acquireMs<<','<<metrics.encodeMs<<','<<metrics.submitMs<<'\n';
+        }
+        if(frames.empty() || !running_) return 1;
+        SDL_Log("PROFILE: vsync=%d; actual=%s; depth=%u; waitBeforeInput=%d; n=%zu; frame_p50=%.3fms; frame_p95=%.3fms; inputToSubmit_p50=%.3fms; inputToSubmit_p95=%.3fms; acquire_p50=%.3fms; encode_p50=%.3fms",
+            vsync,renderer_->presentModeName(),schedule.depth,schedule.early,frames.size(),percentile(frames,0.5),percentile(frames,0.95),percentile(ages,0.5),percentile(ages,0.95),percentile(acquires,0.5),percentile(encodes,0.5));
+    }
+    config_=original;renderer_->framesInFlight(1);renderer_->vsync(config_.vsync);
+    SDL_Log("PROFILE COMPLETE: CPU input-to-submit is not physical input-to-photon latency; raw samples in frame-profile.csv");
+    return 0;
+}
 } // namespace
 } // namespace joy
 
 int main(int argc,char** argv) {
-    bool smoke=false;std::filesystem::path data;
+    bool smoke=false,profile=false;std::filesystem::path data;
     for(int i=1;i<argc;++i) {
         if(std::strcmp(argv[i],"--smoke")==0) smoke=true;
+        else if(std::strcmp(argv[i],"--profile")==0) profile=true;
         else if(std::strcmp(argv[i],"--data-dir")==0 && i+1<argc) data=joy::utf8Path(argv[++i]);
     }
     try {
+        if(smoke && profile) throw std::runtime_error("Use either --smoke or --profile");
+        if(profile && data.empty()) throw std::runtime_error("--profile requires --data-dir to keep diagnostic data separate");
         if(data.empty()) {
             char* path=SDL_GetPrefPath("Joystick","Joystick");if(!path) throw std::runtime_error(SDL_GetError());
             data=joy::utf8Path(path);SDL_free(path);
@@ -642,10 +820,10 @@ int main(int argc,char** argv) {
         std::filesystem::create_directories(data);
         joy::logFile.open(data/"joystick.log",std::ios::trunc);
         SDL_SetLogOutputFunction(joy::logOutput,nullptr);
-        if(smoke) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+        if(smoke || profile) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
         if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD|SDL_INIT_AUDIO)) throw std::runtime_error(SDL_GetError());
         int result;
-        {joy::App app(data,smoke);app.init();result=app.run();}
+        {joy::App app(data,smoke,profile);app.init();result=app.run();}
         SDL_Quit();return smoke && joy::validationErrors>0?1:result;
     } catch(const std::exception& e) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"Fatal: %s",e.what());

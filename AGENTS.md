@@ -3,7 +3,7 @@
 ## Project Entry Point
 
 - This is a Windows C++20/SDL3 gamepad aim trainer with Gridshot and Sixshot, using SDL GPU's Vulkan backend. See [README.md](README.md) for controls, settings, data locations, and source navigation.
-- Latest completed task: [response curves, including circular slow/quick start](docs/tasks/response-curves/spec.md). Previous feature: [angular velocity](docs/tasks/angular-velocity/spec.md). Product baseline: [aim trainer spec](docs/tasks/aim-trainer/spec.md).
+- Active task: [input latency investigation](docs/tasks/input-latency/spec.md). Previous features: [display settings](docs/tasks/display-settings/spec.md), [response curves](docs/tasks/response-curves/spec.md), [angular velocity](docs/tasks/angular-velocity/spec.md). Product baseline: [aim trainer spec](docs/tasks/aim-trainer/spec.md).
 - Engineering reference: [docs/engineering-guide.md](docs/engineering-guide.md). Read it when establishing or changing the development method, or when a method question is not covered by these agreements and the relevant skill. It is not a required read for every small edit.
 - Task records: reuse any established convention; otherwise create `docs/tasks/<task>/spec.md` only when needed. Keep a discoverable pointer to active work, with optional state for long tasks.
 - Build: `./scripts/build.ps1`; run: `./run.cmd` or `build/bin/joystick.exe`.
@@ -12,6 +12,8 @@
 - Keep training behavior and deterministic tests independent of SDL in `src/training.*`. Actual physical controller feel, audible feedback, and physical unplug/reconnect require manual verification; virtual input checks are separate evidence.
 - Continuous camera rotation goes through `Camera::turn` / `rotateDegrees`; their actual applied displacement feeds the live H/V deg/s HUD after pitch limits and before yaw wrapping. Apply input curves before this path; direct angle assignment is for resets/test positioning.
 - `responseStick` is the shared radial deadzone + response curve mapping for training and the settings monitor; the graph calls its scalar `curveValue` on effective-input axes with equal scales. Slow/quick start are true circular arcs. Keep direction intact; strength changes the shape, while full deflection still maps to maximum speed. Curve formulas and parameter semantics are documented in README.
+- Resolution selects the actual 1080p/1440p GPU render target and requested windowed client size. Fullscreen is borderless desktop; presentation scales with letterboxing. Display settings, Alt+Enter and F11 share `changeDisplay`/`applyDisplay`; keep persisted state and native window state consistent. Normal screenshots capture the render target; the letterbox smoke screenshot reads an intermediate presentation composition texture. Swapchain textures are write-only.
+- Wait for presentation capacity before polling input in the normal loop; use one GPU frame in flight. `--profile --data-dir <directory>` compares scheduling with isolated data and CPU timings only; physical input-to-photon latency remains a separate measurement.
 
 ## Project Skills
 

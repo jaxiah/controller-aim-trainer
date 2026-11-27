@@ -10,12 +10,18 @@ inline constexpr Color white{0.91f,0.94f,0.95f}, muted{0.48f,0.58f,0.64f}, teal{
 struct Vertex { float x,y,z,r,g,b,a,u=1023.5f/1024,v=511.5f/512; };
 class Renderer {
 public:
+    struct FrameMetrics { double acquireMs{},encodeMs{},submitMs{};Uint64 submittedAt{}; };
     Renderer()=default;
     ~Renderer();
     Renderer(const Renderer&)=delete;
     Renderer& operator=(const Renderer&)=delete;
     void init(SDL_Window* window,bool debug);
     void vsync(bool enabled);
+    void framesInFlight(Uint32 count);
+    void waitForFrame();
+    const FrameMetrics& frameMetrics() const { return metrics_; }
+    const char* presentModeName() const;
+    void resolution(int width,int height) { width_=static_cast<Uint32>(width);height_=static_cast<Uint32>(height); }
     void begin();
     void room();
     void sphere(Vec3 center,float radius,Color color);
@@ -26,7 +32,7 @@ public:
     float textWidth(std::string_view label,float size) const;
     void centered(float x,float y,std::string_view label,float size,Color color=white);
     Vec2 canvasPoint(float x,float y) const;
-    bool render(const Camera& camera,float horizontalFov,const std::filesystem::path& screenshot={});
+    bool render(const Camera& camera,float horizontalFov,const std::filesystem::path& screenshot={},bool capturePresentation=false);
     const char* driver() const { return SDL_GetGPUDeviceDriver(device_); }
 private:
     void worldQuad(Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color);
@@ -42,6 +48,8 @@ private:
     SDL_GPUTexture *color_{},*depth_{},*msaa_{},*atlas_{};
     SDL_GPUSampler* sampler_{};
     SDL_GPUSampleCount samples_=SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUPresentMode presentMode_=SDL_GPU_PRESENTMODE_VSYNC;
+    FrameMetrics metrics_{};
     Uint32 width_=1280,height_=720;
     Uint32 targetWidth_=0,targetHeight_=0;
     std::array<float,95> advances_{};

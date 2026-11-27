@@ -52,6 +52,8 @@ struct Config {
     bool invertY=false, vsync=true;
     ResponseCurve curve=ResponseCurve::Linear;
     float curveStrength=0.5f;
+    int resolutionWidth=1920,resolutionHeight=1080;
+    bool fullscreen=false;
     void sanitize();
 };
 Config loadConfig(const std::filesystem::path& path);

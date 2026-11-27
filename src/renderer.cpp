@@ -40,6 +40,7 @@ void Renderer::init(SDL_Window* window,bool debug) {
     window_=window; device_=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,debug,"vulkan");
     require(device_!=nullptr,"Create Vulkan GPU device");
     require(SDL_ClaimWindowForGPUDevice(device_,window_),"Claim window");
+    framesInFlight(1);
     SDL_Log("GPU backend: %s; device: %s",driver(),SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device_),SDL_PROP_GPU_DEVICE_NAME_STRING,"unknown"));
     samples_=SDL_GPUTextureSupportsSampleCount(device_,SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,SDL_GPU_SAMPLECOUNT_4)?SDL_GPU_SAMPLECOUNT_4:SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUBufferCreateInfo bufferInfo{}; bufferInfo.usage=SDL_GPU_BUFFERUSAGE_VERTEX; bufferInfo.size=bufferBytes;
@@ -80,6 +81,12 @@ void Renderer::vsync(bool enabled) {
     if(!SDL_WindowSupportsGPUPresentMode(device_,window_,mode)) mode=SDL_GPU_PRESENTMODE_MAILBOX;
     if(!SDL_WindowSupportsGPUPresentMode(device_,window_,mode)) mode=SDL_GPU_PRESENTMODE_VSYNC;
     require(SDL_SetGPUSwapchainParameters(device_,window_,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,mode),"Set presentation mode");
+    presentMode_=mode;SDL_Log("Presentation mode: %s",presentModeName());
+}
+void Renderer::framesInFlight(Uint32 count) {require(SDL_SetGPUAllowedFramesInFlight(device_,count),"Set frames in flight");SDL_Log("Frames in flight: %u",count);}
+void Renderer::waitForFrame() {require(SDL_WaitForGPUSwapchain(device_,window_),"Wait before input");}
+const char* Renderer::presentModeName() const {
+    switch(presentMode_) {case SDL_GPU_PRESENTMODE_IMMEDIATE:return "immediate";case SDL_GPU_PRESENTMODE_MAILBOX:return "mailbox";default:return "vsync";}
 }
 void Renderer::font() {
     HDC dc=CreateCompatibleDC(nullptr); if(!dc) throw std::runtime_error("Create font DC failed");
@@ -111,7 +118,7 @@ void Renderer::font() {
     sampler.address_mode_v=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE; sampler.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler_=SDL_CreateGPUSampler(device_,&sampler); require(sampler_!=nullptr,"Create font sampler");
 }
-void Renderer::begin() { world_.clear(); ui_.clear(); int w,h; SDL_GetWindowSizeInPixels(window_,&w,&h); if(w>0 && h>0) {width_=static_cast<Uint32>(w);height_=static_cast<Uint32>(h);} }
+void Renderer::begin() { world_.clear();ui_.clear(); }
 void Renderer::worldQuad(Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color) { for(auto p:{a,b,c,a,c,d}) world_.push_back(vertex(p,color)); }
 void Renderer::room() {
     worldQuad({-14,-3.8f,-8},{14,-3.8f,-8},{14,-3.8f,18},{-14,-3.8f,18},{0.055f,0.075f,0.09f});
@@ -192,11 +199,15 @@ void Renderer::resize(Uint32 w,Uint32 h) {
     depth_=SDL_CreateGPUTexture(device_,&info); require(depth_!=nullptr,"Create depth target");
     targetWidth_=w; targetHeight_=h;
 }
-bool Renderer::render(const Camera& camera,float horizontalFov,const std::filesystem::path& screenshot) {
+bool Renderer::render(const Camera& camera,float horizontalFov,const std::filesystem::path& screenshot,bool capturePresentation) {
+    auto milliseconds=[](Uint64 start,Uint64 end) {return 1000.0*(end-start)/SDL_GetPerformanceFrequency();};
+    metrics_={};const auto acquireStart=SDL_GetPerformanceCounter();
     auto* cmd=SDL_AcquireGPUCommandBuffer(device_); require(cmd!=nullptr,"Acquire frame");
-    SDL_GPUTexture* swapchain=nullptr; Uint32 w=0,h=0;
-    if(!SDL_WaitAndAcquireGPUSwapchainTexture(cmd,window_,&swapchain,&w,&h)) { SDL_CancelGPUCommandBuffer(cmd); require(false,"Acquire swapchain"); }
-    if(!swapchain || w==0 || h==0) { SDL_CancelGPUCommandBuffer(cmd); return false; }
+    SDL_GPUTexture* swapchain=nullptr; Uint32 presentWidth=0,presentHeight=0;
+    if(!SDL_WaitAndAcquireGPUSwapchainTexture(cmd,window_,&swapchain,&presentWidth,&presentHeight)) { SDL_CancelGPUCommandBuffer(cmd); require(false,"Acquire swapchain"); }
+    if(!swapchain || presentWidth==0 || presentHeight==0) { SDL_CancelGPUCommandBuffer(cmd); return false; }
+    const auto encodeStart=SDL_GetPerformanceCounter();metrics_.acquireMs=milliseconds(acquireStart,encodeStart);
+    const Uint32 w=width_,h=height_;
     if(!color_ || w!=targetWidth_ || h!=targetHeight_) resize(w,h);
     const size_t bytes=(world_.size()+ui_.size())*sizeof(Vertex); require(bytes<=bufferBytes,"Vertex capacity");
     auto* mapped=static_cast<Uint8*>(SDL_MapGPUTransferBuffer(device_,upload_,true)); require(mapped!=nullptr,"Map frame upload");
@@ -218,23 +229,46 @@ bool Renderer::render(const Camera& camera,float horizontalFov,const std::filesy
     SDL_GPUTextureSamplerBinding fontBinding{atlas_,sampler_}; SDL_BindGPUFragmentSamplers(pass,0,&fontBinding,1);
     SDL_DrawGPUPrimitives(pass,static_cast<Uint32>(ui_.size()),1,static_cast<Uint32>(world_.size()),0); SDL_EndGPURenderPass(pass);
     SDL_GPUBlitInfo blit{}; blit.source.texture=color_; blit.source.w=w; blit.source.h=h;
-    blit.destination.texture=swapchain; blit.destination.w=w; blit.destination.h=h; blit.load_op=SDL_GPU_LOADOP_DONT_CARE; blit.filter=SDL_GPU_FILTER_NEAREST;
-    SDL_BlitGPUTexture(cmd,&blit);
-    SDL_GPUTransferBuffer* readback=nullptr;
-    if(!screenshot.empty()) {
-        SDL_GPUTransferBufferCreateInfo info{}; info.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD; info.size=w*h*4;
-        readback=SDL_CreateGPUTransferBuffer(device_,&info); require(readback!=nullptr,"Create screenshot download");
-        copy=SDL_BeginGPUCopyPass(cmd); SDL_GPUTextureRegion src{}; src.texture=color_; src.w=w;src.h=h;src.d=1;
-        SDL_GPUTextureTransferInfo dst{readback,0,w,h}; SDL_DownloadFromGPUTexture(copy,&src,&dst); SDL_EndGPUCopyPass(copy);
+    const double scale=std::min(static_cast<double>(presentWidth)/w,static_cast<double>(presentHeight)/h);
+    const auto fitWidth=static_cast<Uint32>(w*scale),fitHeight=static_cast<Uint32>(h*scale);
+    // Swapchains are write-only. QA readback uses a temporary composition target.
+    SDL_GPUTexture* composition=nullptr;
+    if(capturePresentation && !screenshot.empty()) {
+        SDL_GPUTextureCreateInfo info{};info.type=SDL_GPU_TEXTURETYPE_2D;info.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        info.width=presentWidth;info.height=presentHeight;info.layer_count_or_depth=1;info.num_levels=1;info.sample_count=SDL_GPU_SAMPLECOUNT_1;
+        info.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        composition=SDL_CreateGPUTexture(device_,&info);require(composition!=nullptr,"Create presentation readback target");
     }
+    SDL_GPUColorTargetInfo screen{};screen.texture=composition?composition:swapchain;screen.clear_color={0,0,0,1};screen.load_op=SDL_GPU_LOADOP_CLEAR;screen.store_op=SDL_GPU_STOREOP_STORE;
+    pass=SDL_BeginGPURenderPass(cmd,&screen,1,nullptr);require(pass!=nullptr,"Clear presentation target");SDL_EndGPURenderPass(pass);
+    blit.destination.texture=screen.texture;blit.destination.w=fitWidth;blit.destination.h=fitHeight;
+    blit.destination.x=(presentWidth-fitWidth)/2;blit.destination.y=(presentHeight-fitHeight)/2;
+    blit.load_op=SDL_GPU_LOADOP_LOAD; blit.filter=SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(cmd,&blit);
+    if(composition) {
+        SDL_GPUBlitInfo present{};present.source.texture=composition;present.source.w=presentWidth;present.source.h=presentHeight;
+        present.destination.texture=swapchain;present.destination.w=presentWidth;present.destination.h=presentHeight;
+        present.load_op=SDL_GPU_LOADOP_DONT_CARE;present.filter=SDL_GPU_FILTER_NEAREST;SDL_BlitGPUTexture(cmd,&present);
+    }
+    SDL_GPUTransferBuffer* readback=nullptr;
+    const Uint32 captureWidth=capturePresentation?presentWidth:w,captureHeight=capturePresentation?presentHeight:h;
+    if(!screenshot.empty()) {
+        SDL_GPUTransferBufferCreateInfo info{}; info.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD; info.size=captureWidth*captureHeight*4;
+        readback=SDL_CreateGPUTransferBuffer(device_,&info); require(readback!=nullptr,"Create screenshot download");
+        copy=SDL_BeginGPUCopyPass(cmd); SDL_GPUTextureRegion src{}; src.texture=composition?composition:color_;src.w=captureWidth;src.h=captureHeight;src.d=1;
+        SDL_GPUTextureTransferInfo dst{readback,0,captureWidth,captureHeight}; SDL_DownloadFromGPUTexture(copy,&src,&dst); SDL_EndGPUCopyPass(copy);
+    }
+    const auto submitStart=SDL_GetPerformanceCounter();metrics_.encodeMs=milliseconds(encodeStart,submitStart);
     require(SDL_SubmitGPUCommandBuffer(cmd),"Submit frame");
+    metrics_.submittedAt=SDL_GetPerformanceCounter();metrics_.submitMs=milliseconds(submitStart,metrics_.submittedAt);
     if(readback) {
         require(SDL_WaitForGPUIdle(device_),"Wait screenshot"); void* pixels=SDL_MapGPUTransferBuffer(device_,readback,false); require(pixels!=nullptr,"Map screenshot");
-        auto* surface=SDL_CreateSurfaceFrom(static_cast<int>(w),static_cast<int>(h),SDL_PIXELFORMAT_RGBA32,pixels,static_cast<int>(w*4));
+        auto* surface=SDL_CreateSurfaceFrom(static_cast<int>(captureWidth),static_cast<int>(captureHeight),SDL_PIXELFORMAT_RGBA32,pixels,static_cast<int>(captureWidth*4));
         require(surface!=nullptr,"Create screenshot surface"); const bool saved=SDL_SaveBMP(surface,screenshot.string().c_str());
         SDL_DestroySurface(surface); SDL_UnmapGPUTransferBuffer(device_,readback); SDL_ReleaseGPUTransferBuffer(device_,readback); require(saved,"Save screenshot");
         SDL_Log("Screenshot: %s",screenshot.string().c_str());
     }
+    if(composition) SDL_ReleaseGPUTexture(device_,composition);
     return true;
 }
 }

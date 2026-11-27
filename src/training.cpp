@@ -88,6 +88,9 @@ void Config::sanitize() {
     duration=std::clamp(duration,15,300);
     if(static_cast<int>(curve)<0 || curve>=ResponseCurve::Count) curve=ResponseCurve::Linear;
     bound(curveStrength,0.5f,0,1);
+    if(!((resolutionWidth==1920 && resolutionHeight==1080) || (resolutionWidth==2560 && resolutionHeight==1440))) {
+        resolutionWidth=1920;resolutionHeight=1080;
+    }
 }
 Config loadConfig(const std::filesystem::path& path) {
     Config c; std::ifstream file(path); std::string line;
@@ -105,6 +108,9 @@ Config loadConfig(const std::filesystem::path& path) {
         else if (key=="vsync") { int v=1; if(value>>v) c.vsync=v!=0; }
         else if (key=="response_curve") { int v=0; if(value>>v) c.curve=static_cast<ResponseCurve>(v); }
         else if (key=="curve_strength") value>>c.curveStrength;
+        else if (key=="resolution_width") value>>c.resolutionWidth;
+        else if (key=="resolution_height") value>>c.resolutionHeight;
+        else if (key=="fullscreen") { int v=0;if(value>>v) c.fullscreen=v!=0; }
     }
     c.sanitize(); return c;
 }
@@ -113,7 +119,8 @@ bool saveConfig(const std::filesystem::path& path,const Config& config) {
     f<<std::setprecision(8)<<"horizontal_speed="<<c.horizontalSpeed<<"\nvertical_speed="<<c.verticalSpeed
      <<"\ndeadzone="<<c.deadzone<<"\nhorizontal_fov="<<c.fov<<"\ntarget_scale="<<c.targetScale
      <<"\nvolume="<<c.volume<<"\nduration="<<c.duration<<"\ninvert_y="<<c.invertY<<"\nvsync="<<c.vsync
-     <<"\nresponse_curve="<<static_cast<int>(c.curve)<<"\ncurve_strength="<<c.curveStrength<<'\n';
+     <<"\nresponse_curve="<<static_cast<int>(c.curve)<<"\ncurve_strength="<<c.curveStrength
+     <<"\nresolution_width="<<c.resolutionWidth<<"\nresolution_height="<<c.resolutionHeight<<"\nfullscreen="<<c.fullscreen<<'\n';
     return bool(f);
 }
 const char* modeName(Mode mode) { return mode==Mode::Gridshot?"GRIDSHOT":"SIXSHOT"; }
