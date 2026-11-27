@@ -1,0 +1,33 @@
+# Joystick Agent Instructions
+
+## Project Entry Point
+
+- This is a Windows C++20/SDL3 gamepad aim trainer with Gridshot and Sixshot, using SDL GPU's Vulkan backend. See [README.md](README.md) for controls, settings, data locations, and source navigation.
+- Latest completed task: [response curves, including circular slow/quick start](docs/tasks/response-curves/spec.md). Previous feature: [angular velocity](docs/tasks/angular-velocity/spec.md). Product baseline: [aim trainer spec](docs/tasks/aim-trainer/spec.md).
+- Engineering reference: [docs/engineering-guide.md](docs/engineering-guide.md). Read it when establishing or changing the development method, or when a method question is not covered by these agreements and the relevant skill. It is not a required read for every small edit.
+- Task records: reuse any established convention; otherwise create `docs/tasks/<task>/spec.md` only when needed. Keep a discoverable pointer to active work, with optional state for long tasks.
+- Build: `./scripts/build.ps1`; run: `./run.cmd` or `build/bin/joystick.exe`.
+- Quick verification: `./scripts/build.ps1 -Verify` (core behavior tests). Full current verification: `./scripts/build.ps1 -Smoke` (also actual GPU rendering/screenshots, input state transitions and SDL virtual gamepad checks). Failures return nonzero; full-check logs and screenshots are in `build/qa`.
+- Prerequisites: Windows x64, MSVC C++/Windows SDK, CMake 3.24+, Ninja on PATH, Vulkan SDK with SDL3 and glslc. The script locates MSVC with vswhere and CMake on PATH or in Program Files. Pass `-SdkRoot` to select an SDK. No dependency downloads or global configuration changes are needed.
+- Keep training behavior and deterministic tests independent of SDL in `src/training.*`. Actual physical controller feel, audible feedback, and physical unplug/reconnect require manual verification; virtual input checks are separate evidence.
+- Continuous camera rotation goes through `Camera::turn` / `rotateDegrees`; their actual applied displacement feeds the live H/V deg/s HUD after pitch limits and before yaw wrapping. Apply input curves before this path; direct angle assignment is for resets/test positioning.
+- `responseStick` is the shared radial deadzone + response curve mapping for training and the settings monitor; the graph calls its scalar `curveValue` on effective-input axes with equal scales. Slow/quick start are true circular arcs. Keep direction intact; strength changes the shape, while full deflection still maps to maximum speed. Curve formulas and parameter semantics are documented in README.
+
+## Project Skills
+
+- [align-task](.agents/skills/align-task/SKILL.md): capture requirements and consequential decisions before non-trivial implementation, and recover ongoing work.
+- [init-project-harness](.agents/skills/init-project-harness/SKILL.md): update this project's navigation, knowledge, constraints, and actual verification entry points as the project develops.
+- [improve-harness](.agents/skills/improve-harness/SKILL.md): diagnose demonstrated development failures and make the smallest useful environment improvement.
+
+## Engineering Agreements
+
+- Read the project's entry point, relevant documentation, and established architecture constraints. Investigate available facts before asking the user.
+- Own the decision to write a spec. Before implementing features with meaningful behavioral constraints or consequential decisions, or work spanning stages/sessions, create or update a lightweight task record without waiting for a user reminder. Small clear edits can proceed directly.
+- Preserve explicit requirements, exceptions, and decision reasons; distinguish agreements, suggestions, and assumptions. Capture clear requirements without repeating an interview. Ask about consequential choices outside delegated authority, not ordinary implementation details.
+- Keep a stable pointer to active work. Before implementation, after context recovery, and before changing direction, reread the relevant spec, constraints, and progress. New user instructions take precedence over stale records; update them promptly.
+- Plan and execute autonomously within the agreed scope. Preserve existing behavior and compatibility unless the task changes them; avoid unrelated edits and speculative abstractions. Prefer native agent capabilities.
+- Prefer test-first for new behavior and bug fixes. Test observable behavior with independently grounded expectations. Establish a reproduction signal for reported bugs and disclose evidence gaps.
+- Reuse project checks and add task-specific verification when acceptance requires it. Performance claims need reproducible measurements against established budgets. Fix failures without weakening tests, constraints, or acceptance criteria; review changes as risk warrants.
+- Before declaring completion, compare results with acceptance criteria and report evidence, failures, skipped/unavailable checks, and material risks. For long tasks, keep minimal progress, open issues, resource agreements, and exit conditions in the task record.
+- Persist state and escalate conflicting requirements, consequential decisions outside authority, unauthorized irreversible actions, unreliable verification, or exhausted budgets. Continue independent authorized work where possible.
+- Improve project knowledge or checks when actual failures justify it. Repair existing mechanisms first; correct isolated mistakes without automatically adding permanent rules. Project integration does not authorize global configuration changes or external publishing.

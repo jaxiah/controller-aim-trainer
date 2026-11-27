@@ -1,0 +1,97 @@
+#pragma once
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace joy {
+constexpr float pi = 3.14159265358979323846f;
+constexpr float radians(float degrees) { return degrees * pi / 180.0f; }
+struct Vec2 { float x{}, y{}; };
+struct Vec3 {
+    float x{}, y{}, z{};
+    Vec3 operator+(Vec3 b) const { return {x+b.x, y+b.y, z+b.z}; }
+    Vec3 operator-(Vec3 b) const { return {x-b.x, y-b.y, z-b.z}; }
+    Vec3 operator*(float s) const { return {x*s, y*s, z*s}; }
+};
+inline float dot(Vec3 a, Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+inline Vec3 normalized(Vec3 v) { const float n=std::sqrt(dot(v,v)); return n>0 ? v*(1/n) : Vec3{}; }
+Vec2 linearStick(Vec2 raw, float deadzone);
+enum class ResponseCurve { Linear, SlowStart, QuickStart, S, ReverseS, Count };
+const char* curveName(ResponseCurve curve);
+// Maps effective radius [0,1] to speed ratio [0,1], without time-dependent state.
+float curveValue(float magnitude, ResponseCurve curve, float strength);
+Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve, float strength);
+// Per-frame mean signed yaw/pitch rates, in degrees per second.
+Vec2 angularVelocity(Vec2 appliedDegrees, double seconds);
+class TriggerLatch {
+public:
+    bool update(float value) {
+        if(value<0.15f) held_=false;
+        if(value>0.55f && !held_) {held_=true;return true;}
+        return false;
+    }
+private:
+    bool held_=false;
+};
+struct Camera {
+    float yaw{}, pitch{};
+    Vec3 forward() const;
+    Vec3 right() const;
+    Vec3 up() const;
+    // Both rotation paths return actual applied yaw/pitch displacement in degrees.
+    // Measure yaw before wrapping, and pitch after applying its limits.
+    Vec2 rotateDegrees(Vec2 degrees);
+    Vec2 turn(Vec2 input, float horizontalSpeed, float verticalSpeed, float seconds, bool invertY=false);
+};
+struct Config {
+    float horizontalSpeed=360, verticalSpeed=240, deadzone=0.10f, fov=100, targetScale=1, volume=0.35f;
+    int duration=60;
+    bool invertY=false, vsync=true;
+    ResponseCurve curve=ResponseCurve::Linear;
+    float curveStrength=0.5f;
+    void sanitize();
+};
+Config loadConfig(const std::filesystem::path& path);
+bool saveConfig(const std::filesystem::path& path, const Config& config);
+enum class Mode { Gridshot, Sixshot };
+const char* modeName(Mode mode);
+enum class Phase { Ready, Running, Paused, Finished };
+struct Target { Vec3 position; float radius; int cell; };
+bool rayHitsSphere(Vec3 origin, Vec3 direction, Vec3 center, float radius);
+struct Stats {
+    int shots{}, hits{};
+    double elapsed{};
+    double accuracy() const { return shots ? 100.0*hits/shots : 0; }
+    double hitsPerSecond() const { return elapsed>0 ? hits/elapsed : 0; }
+};
+class Session {
+public:
+    explicit Session(unsigned seed=std::random_device{}()) : random_(seed) {}
+    void reset(Mode mode, const Config& config);
+    void start();
+    void tick(double seconds);
+    void pause();
+    void resume();
+    bool shoot(Vec3 direction);
+    Phase phase() const { return phase_; }
+    Mode mode() const { return mode_; }
+    const std::vector<Target>& targets() const { return targets_; }
+    const Stats& stats() const { return stats_; }
+    double remaining() const { return duration_-stats_.elapsed; }
+private:
+    Target spawn(int previous=-1);
+    std::mt19937 random_;
+    std::vector<Target> targets_;
+    Phase phase_=Phase::Ready;
+    Mode mode_=Mode::Gridshot;
+    Stats stats_;
+    double duration_=60;
+    float scale_=1;
+};
+struct Record { Mode mode; int hits{}, shots{}; double seconds{}; };
+bool appendRecord(const std::filesystem::path& path, const Record& record);
+std::vector<Record> loadRecords(const std::filesystem::path& path);
+} // namespace joy
