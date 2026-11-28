@@ -8,6 +8,15 @@ A lightweight Windows aim trainer with four drills, adjustable stick response, a
 
 [Download the 16-second gameplay demo (MP4)](docs/media/gameplay.mp4?raw=true) · Captured in the app with scripted inputs.
 
+## Controller settings
+
+![Settings showing separate horizontal and vertical turn speeds, radial deadzone, an S response curve, live stick input, and the crosshair preview](docs/media/settings.png)
+
+- Set horizontal and vertical turn speed independently, with a default of 300 deg/s on each axis, and adjust the radial deadzone.
+- Choose from five stick response curves. The live monitor shows raw stick input, the curve's output, and the expected turn speed.
+- Set field of view, target size, and round length, and choose one of three crosshairs. Practice without aim assist, see actual camera speed while you aim, and review scores locally.
+- Set mouse CPI and cm/360 at the bottom of Settings. Defaults are 400 CPI and 40 cm/360. Use Left and Right to adjust, or hold Shift for finer steps.
+
 ## Four drills
 
 | Drill | What you practice |
@@ -18,20 +27,6 @@ A lightweight Windows aim trainer with four drills, adjustable stick response, a
 | **Strafe Recover** | Follow fast left-right reversals and recover when you lose the target. |
 
 Targets respawn on hit in Gridshot and Sixshot. In the tracking drills, just keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
-
-## Make it feel right
-
-- Set horizontal and vertical turn speed, deadzone, field of view, target size, and round length. Controller turn speed defaults to 300 deg/s on both axes.
-- Pick from five stick curves and three crosshairs. The live monitor shows what your stick sends and how the curve changes it.
-- See actual camera speed in degrees per second while you aim. Practice without aim assist, then review your scores locally.
-- Set mouse CPI and cm/360 at the bottom of Settings. Defaults are 400 CPI and 40 cm/360. Use Left and Right to adjust, or hold Shift for finer steps.
-
-<details>
-<summary>See the settings screen</summary>
-
-![Settings screen with stick input monitor, response curve graph, and crosshair preview](docs/media/settings.png)
-
-</details>
 
 ## Build and play
 
