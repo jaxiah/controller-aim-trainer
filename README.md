@@ -1,152 +1,65 @@
-# Joystick
+# Controller Aim Trainer
 
-轻量的 Windows 手柄练枪程序，使用 C++20、SDL3 和 SDL GPU 的 Vulkan 后端。提供 Gridshot、Sixshot 两种定位训练，以及 Glide Track、Strafe Recover 两种追踪训练。四种模式都在固定站位用右摇杆或鼠标转动视角。
+**Practice flicks and tracking with the controller you already use.**
 
-## 运行
+A lightweight Windows aim trainer with four drills, adjustable stick response, and local scores. You can also play with a mouse.
 
-已有构建时，双击根目录的 `run.cmd`，或者直接打开 `build/bin/joystick.exe`。`build/bin` 内的 EXE、SDL3.dll 和 shaders 目录需放在一起。程序启动后可随时连接手柄；本机 G7 Pro 通过 SDL 显示为 `XInput Controller #1`。
+![Scripted gameplay showing Gridshot, Sixshot, Glide Track, and Strafe Recover](docs/media/gameplay.webp)
 
-默认每局 60 秒，开局倒计时 3 秒。射击没有弹道、后坐力或辅助瞄准。右扳机每按下一次射击一次，释放后才能再射。
+[Download the 16-second gameplay demo (MP4)](docs/media/gameplay.mp4?raw=true) · Captured in the app with scripted inputs.
 
-| 操作 | 手柄 | 键鼠 |
-| --- | --- | --- |
-| 导航菜单 | 方向键 / 左摇杆 | 方向键 / W、S，或鼠标点击 |
-| 确认 | A | Enter / Space |
-| 返回 / 暂停 / 继续 | B；Menu 可暂停或继续 | Esc |
-| 瞄准 | 右摇杆 | 鼠标 |
-| 射击（Gridshot / Sixshot） | RT | 鼠标左键 |
-| 重开训练 | X | R |
-| 设置页调整选中项 | 方向键左右 | 左右方向键 / 点击箭头 |
-| 设置页恢复默认值 | X | R / 点击 Restore defaults |
-| 切换全屏 | 设置页 Fullscreen | Alt+Enter / F11 |
-| 截图 | — | F12 |
+## Four drills
 
-失去窗口焦点或手柄断开时训练自动暂停，恢复焦点或重新连接后需手动继续。也可以改用键鼠继续。暂停菜单可打开设置。
-
-## 训练模式
-
-| 模式 | 玩法 |
+| Drill | What you practice |
 | --- | --- |
-| Gridshot | 三个较大的静止靶，命中一个立即补一个。 |
-| Sixshot | 六个小型静止靶，命中一个立即补一个。 |
-| Glide Track | 跟随平滑横移、缓慢升降的小球，练习持续贴靶。 |
-| Strafe Recover | 跟随在固定高度快速左右变向的球，练习换向和重新贴靶。 |
+| **Gridshot** | Move quickly between three large targets. |
+| **Sixshot** | Land precise shots on six small targets. |
+| **Glide Track** | Stay on a small target as it glides sideways and changes height. |
+| **Strafe Recover** | Follow fast left-right reversals and recover when you lose the target. |
 
-追踪模式无需按扳机。准星贴住球时球变亮，贴靶时间占有效训练时间的比例就是贴靶率。结算也显示总贴靶时间和最长连续贴靶时间。Strafe Recover 额外统计每次变向后 0.5 秒内的贴靶率。倒计时和暂停都冻结球的轨迹与计分。近期追踪成绩按模式显示。
+Targets respawn on hit in Gridshot and Sixshot. In the tracking drills, just keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
 
-## 分辨率与全屏
+## Make it feel right
 
-窗口模式下，Settings 中的 Resolution 提供 **1280×720**、**1920×1080**、**2560×1440** 三档，左右循环选择；手柄方向键、键盘、鼠标和 A/Enter 均可调整，立即生效并自动保存。默认仍是 1920×1080 窗口模式，恢复默认值也会恢复此显示设置。
+- Set horizontal and vertical turn speed, deadzone, field of view, target size, and round length.
+- Pick from five stick curves and three crosshairs. The live monitor shows what your stick sends and how the curve changes it.
+- See actual camera speed in degrees per second while you aim. Practice without aim assist, then review your scores locally.
 
-全屏采用无边框桌面模式，保持桌面刷新率，并按桌面原生像素尺寸实际渲染。例如从 1280×720 窗口切到本机 2560×1440 桌面，渲染目标也变为 2560×1440。全屏下 Resolution 显示实际桌面尺寸并禁用调整；此前窗口分辨率单独保留，退出全屏时恢复。直接从保存的全屏设置启动同样遵循此规则。
+<details>
+<summary>See the settings screen</summary>
 
-窗口模式请求所选的客户区尺寸，系统可能根据屏幕工作区限制窗口外观；手动拖动窗口不会改变所选渲染目标。非 16:9 窗口通过居中黑边保持比例。全屏渲染目标跟随实际像素尺寸变化；UI 等比布局，准星和鼠标坐标保持在正确位置。
+![Settings screen with stick input monitor, response curve graph, and crosshair preview](docs/media/settings.png)
 
-**Alt+Enter**（左右 Alt 均支持）可随时在全屏和窗口之间切换，保留 **F11**；切回窗口恢复所选分辨率，快捷键也会保存全屏状态。按住快捷键不会反复切换，Alt+Enter 不会同时触发菜单确认。切换若产生真实失焦，仍遵循训练自动暂停规则。窗口请求失败时保留/恢复原设置，并在画面上提示原因。
+</details>
 
-## 输入与设置
+## Build and play
 
-采用径向死区。死区内输入为零，死区外先将幅度重映射到 0–1，再应用所选响应曲线，保留摇杆方向；斜向最大幅度归一化。不叠加加速度、平滑或外圈额外速度。默认仍为线性，旧设置文件保持原有手感。
-
-- 默认最大转速：横向 360°/秒，纵向 240°/秒。
-- 默认死区 10%，水平 FOV 100°，靶子大小 100%。
-- 设置页保留 Input Monitor，橙色点显示右摇杆原始输入，绿色点显示死区与曲线处理后的最终输入。
-- 横纵最大速度、死区、曲线类型、曲线强度、FOV、靶子大小、局长、音量、反转纵轴及 VSync 均可调整。
-- 靶子大小与局长在下一局生效，其他设置立即生效。
-
-Settings 最后一行 **Crosshair** 可选择 **Original**（保留原分段十字与中心点）、**Small cross**（紧凑小十字）、**Dot**（圆点）。键盘/手柄左右或鼠标箭头可循环选择，A/Enter 也可切换；右侧预览即时更新，训练和倒计时立即使用新样式。设置自动保存，旧配置及恢复默认均使用 Original。三种样式均保留反馈颜色、黑色描边和命中标记；准星不改变命中判定。
-
-文字按实际渲染字号选择 40 / 96 / 192 px 的系统字体字形，修复旧 36 px 字体图集放大导致的倒计时、分数发糊。字形只在启动时生成并上传；720p、1080p 与 1440p 都覆盖当前最大字号。全屏已自动使用桌面原生分辨率。
-
-Response curve 可选择 Linear、Slow start、Quick start、S、Reverse S。后四种共用一个 Curve strength 参数：0–100%，每次调整 5%，默认 50%；越大弯曲越明显，0% 时全部退化为线性。Linear 显示 N/A，不接受强度调整，切换到其他曲线后保留此前强度。设置自动保存，立即生效；X/R 恢复默认值也会恢复 Linear 和 50% 强度。
-
-以下是本程序明确采用的通用函数，不承诺精确匹配某款游戏。令 `x` 为死区处理后的径向幅度，`s = 强度 / 100`，`p = 1 + 3s`。慢/快起步使用真实圆弧：当 `s>0` 时，圆心角 `θ=s·π/2`，`c=(1+cot(θ/2))/2`，半径 `R=√(c²+(1-c)²)=1/(√2·sin(s·π/4))`；`s=0` 时直接返回直线，不构造无限大圆。
-
-| 设置 | 输出比例 f(x) | 特点 |
-| --- | --- | --- |
-| Linear | `x` | 幅度与速度成正比 |
-| Slow start | `c − √(R² − (x−1+c)²)` | 左上侧圆心 `(1−c,c)` 的下侧圆弧 |
-| Quick start | `1−c + √(R² − (x−c)²)` | 右下侧圆心 `(c,1−c)` 的上侧圆弧 |
-| S | `x^p / (x^p + (1-x)^p)` | 起段较缓，中段较陡，末段趋缓 |
-| Reverse S | `x^(1/p) / (x^(1/p) + (1-x)^(1/p))` | 起段与末段较陡，中段较缓 |
-
-这些函数连续、单调，中心输出为 0、满幅输出为 1；改变曲线不会改变满幅最大速度。曲线用于幅度而非逐轴独立处理，所以斜向仍保留原方向，再分别乘横纵最大速度。
-
-慢/快起步圆弧都经过 `(0,0)` 和 `(1,1)`，各自关于斜线 `y=1−x` 对称，凸性固定。100% 时半径为 1：Slow 的圆心是 `(0,1)`、公式为 `1−√(1−x²)`；Quick 的圆心是 `(1,0)`、公式为 `√(2x−x²)`。50% 时为 45° 圆弧、半径约 1.848；强度降低时半径增大并趋近直线。实现使用等价的数值稳定公式，避免巨大半径和很小输出造成的精度损失。100% Quick 在原点具有竖直切线，1% 输入约输出 14.1%；小于 100% 时起点斜率有限。已有慢/快起步设置改用圆弧后，相同强度的手感会改变。
-
-S 与 Reverse S 互为反函数。100% 强度时，死区处理后的 25% 幅度分别输出约 1.22% 和 43.18%，50% 幅度都输出 50%；S 的中点斜率为 4，Reverse S 为 0.25。这次扩大了原三次函数的强度范围，已有 S/Reverse S 设置在相同强度下会有更强的效果，可调低强度重新适配。
-
-设置页曲线图的横轴为死区处理后的径向幅度（AFTER DEADZONE，0–100%），纵轴为输出速度比例（0–100%），横纵等比例，让真实圆弧正确呈现。绿色实线为所选曲线，灰色虚线为线性参考，橙色实时点标记当前输入/输出；图旁的 RAW、IN、OUT 分别显示原始幅度、死区处理后幅度、曲线输出幅度。死区百分比单独标注，Input Monitor 保留死区环。图表调用训练映射使用的同一个 `curveValue`，没有另写近似曲线。EXPECTED H/V 显示当前手柄映射预测的 deg/s，包含纵轴反转；设置页相机不转动，预测值尚未受到相机俯仰限位影响。
-
-训练和倒计时画面左下角实时显示 `CAMERA SPEED / deg/s`：`H` 是横向 yaw 角速度，正值向右；`V` 是纵向 pitch 角速度，正值向上。显示本帧相机实际应用的角位移除以帧时长，包含摇杆、鼠标及俯仰限位的影响，不做平滑。松杆后下一帧归零，暂停、重开与结束清零。
-
-最大速度决定每帧角度增量：`横向增量（度）= 处理后的摇杆 X × 横向最大速度（deg/s）× 帧时长（秒）`，纵向同理并考虑反转。内部转成弧度累加到相机 yaw/pitch，渲染器据此计算视角；水平角可连续转圈，俯仰限制为 ±85°。例如在线性模式下，死区 10%、原始横向幅度 55% 时，有效输入为 `(0.55 - 0.10) / (1 - 0.10) = 0.5`，最大速度 360 deg/s 就产生 180 deg/s，耗时 0.1 秒转过 18°。FOV 不改变相机转过的角度。
-
-读数在相机实际旋转的位置采集，不依赖曲线公式，非线性曲线下同样测量最终结果。水平位移在角度归一化前记录，避免跨 ±180° 或多圈时跳变；纵向记录限位后的位移，顶住上限时 V 为零。它是软件内每帧平均的相机角速度，不是手柄硬件运动速度，也不是显示设备的端到端延迟测量。H/V 为两个独立轴的读数，没有将二者模长标成视线在球面上的速度。
-
-设置、历史成绩、日志和 F12 截图保存在 `%APPDATA%/Joystick/Joystick/`。界面暂为英文，使用系统字体，不包含字体或场景资源包。定位模式显示命中数、射击数、命中率和每秒命中数。
-
-## 构建与验证
-
-本机前提：Windows x64、MSVC C++ 工具集及 Windows SDK、CMake 3.24+、PATH 中的 Ninja，以及带 SDL3 的 Vulkan SDK。脚本自动发现 Visual Studio Build Tools，启用其编译环境；复用 SDK 中的 SDL3 和 glslc，不安装依赖或修改系统配置。
-
-在项目根目录运行 PowerShell：
+On **Windows x64**, install the MSVC C++ tools and Windows SDK, CMake 3.24 or newer, Ninja, and a Vulkan SDK that includes SDL3 and `glslc`. Then run this from the project folder in PowerShell.
 
 ```powershell
-# 构建 Release
 ./scripts/build.ps1
-
-# 构建并运行训练核心行为测试
-./scripts/build.ps1 -Verify
-
-# 加上真实 Vulkan 渲染、输入流程和虚拟手柄检查
-./scripts/build.ps1 -Smoke
-
-# 也可以指定本地 SDK
-./scripts/build.ps1 -SdkRoot "$env:VULKAN_SDK" -Smoke
+./run.cmd
 ```
 
-构建产物在 `build/bin`。不通过脚本时，可在 MSVC x64 开发环境中配置：
+The app is built in `build/bin`. Keep `joystick.exe`, `SDL3.dll`, and the `shaders` folder together. The build script also accepts `-SdkRoot` to select a Vulkan SDK installation.
 
-```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL3_DIR="$env:VULKAN_SDK/cmake"
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
+| Action | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Navigate | D-pad or left stick | Arrow keys or click |
+| Select | A | Enter or Space |
+| Aim | Right stick | Mouse |
+| Shoot in Gridshot or Sixshot | RT | Left click |
+| Pause or go back | Menu or B | Esc |
+| Restart | X | R |
 
-`-Verify` 检查射线命中、补靶、追踪轨迹和计分、输入曲线、角速度、暂停、设置和成绩读写。`-Smoke` 还会验证键鼠和 SDL 虚拟手柄的菜单与训练流程，以及分辨率、全屏切换、黑边和准星。启用 GPU 验证，导出 38 张实际渲染的 BMP 截图及日志到 `build/qa`。自动检查的成绩和设置与正常使用隔离。
+Press **Alt+Enter** or **F11** for native-resolution fullscreen. Settings offers 720p, 1080p, and 1440p window sizes. Settings, scores, and F12 screenshots are stored in `%APPDATA%/Joystick/Joystick/`.
 
-`36-glide-track.bmp`、`37-strafe-recover.bmp` 和 `38-tracking-results.bmp` 展示追踪 HUD 和结算。轨迹默认值及测试范围见[追踪任务记录](docs/tasks/tracking/spec.md)。
+## Development
 
-普通截图（包括 F12）读回当前实际渲染目标；`20-letterbox-presented.bmp` 读回 1000×700 呈现合成纹理，检查缩放与黑边，再把该纹理写入交换链。SDL 交换链纹理只写，不直接读回；此中间目标仅用于该 QA 截图。`16-display-1080p.bmp` / `17-display-1440p.bmp` / `33-display-720p.bmp` 验证三档窗口目标；`18-fullscreen-desktop-from-1080p.bmp` / `19-fullscreen-desktop-from-1440p.bmp` / `34-fullscreen-desktop-from-720p.bmp` 验证三档进入全屏后均按桌面分辨率渲染，`35-restored-720p.bmp` 验证退出恢复。
+Built with C++20, SDL3, and the SDL GPU Vulkan backend. The [training core](src/training.cpp) runs without SDL.
 
-21–26 号图展示 1080p 的三种准星、设置、倒计时及结果；27–32 号是对应的 1440p 图。此次字体修复的同分辨率前后裁图在 `build/qa/text-countdown-comparison.png`、`text-results-comparison.png`，准星对比在 `crosshair-comparison.png`，检查结论见[准星与字体任务记录](docs/tasks/crosshair-text/spec.md)。
+- `./scripts/build.ps1 -Verify` builds and runs the core tests.
+- `./scripts/build.ps1 -Smoke` also checks real Vulkan rendering and virtual controller input. Logs and screenshots go to `build/qa`.
+- Run `./build/bin/joystick.exe --profile --data-dir ./build/qa-latency-local` to compare frame scheduling and CPU time from input sampling to GPU submission.
 
-验证失败会返回非零退出码。虚拟手柄仅存在于检查进程，不安装系统驱动。程序也支持 `--data-dir <目录>` 指定本地数据位置。`--smoke` 会自动检查并退出，不用于日常练习。
-
-## 输入延迟诊断
-
-日常循环在等待呈现容量后才采集输入，并限制一帧在途，避免已采集的输入在 CPU 侧等待下一次呈现机会。VSync 设置仍由用户选择；关闭时优先 immediate、其次 mailbox，均不可用时回退 VSync，实际模式写入日志。没有增加摇杆平滑或改变响应曲线。
-
-可运行独立诊断，约数秒后自动退出：
-
-```powershell
-# 使用独立目录；需要复现当前设置时，先把自己的 settings.ini 复制到此目录
-./build/bin/joystick.exe --profile --data-dir ./build/qa-latency-local
-```
-
-诊断以固定 Sixshot 场景比较 VSync 开/关，以及两帧在途/一帧在途/等待前移三种安排。每组预热 60 帧、采集 240 帧，保存 `frame-profile.csv` 和 `joystick.log`。目录缺少配置时使用默认值；不修改正常用户设置或成绩。`input_to_submit_ms` 从应用输入采集完成计时，到 GPU 命令提交返回为止，包含场景构建、交换链获取、编码和提交；它不包含物理设备、GPU 执行、显示扫描等链路，不能当作动作到屏幕发光的总延迟。
-
-本机 RTX 4060 Ti / SDL 3.4.16 / 143.91 Hz 实测，开启 VSync 时，1440p 全屏的该 CPU 指标中位数由 6.918 ms 降到 0.268 ms，相同分辨率的窗口模式由 6.930 ms 降到 0.264 ms。两组帧时间中位数仍约 6.93 ms；这证明减少了输入采集后的等待，不证明帧率或全部端到端延迟改善。原始证据在 `build/qa-latency-1440p` 和 `build/qa-latency-1440p-window`，另有 `build/qa-latency` 的 1080p 窗口数据，详细条件见[任务记录](docs/tasks/input-latency/spec.md)。
-
-试用时先保持灵敏度、分辨率、VSync 与连接方式一致，在窗口和全屏下分别比较鼠标及手柄；有需要再单独关闭 VSync 比较（immediate 可能出现撕裂）。虚拟手柄检查覆盖普通事件循环中的起动、松杆及反向在当前更新生效，不能替代真实 G7 Pro 的连接链路与主观手感复测。
-
-## 项目位置
-
-- `src/training.*`：不依赖 SDL 的训练规则、输入映射、统计和持久化。
-- `src/main.cpp`：应用状态、SDL 手柄与键鼠输入、音频、菜单和设置。
-- `src/renderer.*`、`shaders/`：球形靶与房间的 3D 渲染、系统字体界面、截图。
-- `tests/training_tests.cpp`：独立训练行为测试。
-- [产品任务记录](docs/tasks/aim-trainer/spec.md)、[实时角速度](docs/tasks/angular-velocity/spec.md)、[响应曲线](docs/tasks/response-curves/spec.md)、[显示设置](docs/tasks/display-settings/spec.md)、[延迟排查](docs/tasks/input-latency/spec.md)、[准星与字体](docs/tasks/crosshair-text/spec.md)：需求、默认值、验收与实际验证证据。
-
-本机已验证 MSVC、SDK 内 SDL 3.4.16、RTX 4060 Ti 的 Vulkan 渲染和物理手柄识别。实际 G7 Pro 的摇杆、扳机手感、声音听感和真实拔插体验仍需人工试用；自动检查不证明与其他游戏灵敏度相同，也没有作出帧率或延迟承诺。
+See the design notes for [tracking and scoring](docs/tasks/tracking/spec.md), [response curves](docs/tasks/response-curves/spec.md), [camera speed](docs/tasks/angular-velocity/spec.md), and [input latency](docs/tasks/input-latency/spec.md).
