@@ -89,30 +89,52 @@ const char* Renderer::presentModeName() const {
     switch(presentMode_) {case SDL_GPU_PRESENTMODE_IMMEDIATE:return "immediate";case SDL_GPU_PRESENTMODE_MAILBOX:return "mailbox";default:return "vsync";}
 }
 void Renderer::font() {
+    constexpr Uint32 atlasBytes=fontAtlasSize*fontAtlasSize*4;
     HDC dc=CreateCompatibleDC(nullptr); if(!dc) throw std::runtime_error("Create font DC failed");
-    BITMAPINFO bitmap{}; bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER); bitmap.bmiHeader.biWidth=1024;
-    bitmap.bmiHeader.biHeight=-512; bitmap.bmiHeader.biPlanes=1; bitmap.bmiHeader.biBitCount=32; bitmap.bmiHeader.biCompression=BI_RGB;
+    BITMAPINFO bitmap{}; bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER); bitmap.bmiHeader.biWidth=fontAtlasSize;
+    bitmap.bmiHeader.biHeight=-fontAtlasSize; bitmap.bmiHeader.biPlanes=1; bitmap.bmiHeader.biBitCount=32; bitmap.bmiHeader.biCompression=BI_RGB;
     void* pixels=nullptr; HBITMAP dib=CreateDIBSection(dc,&bitmap,DIB_RGB_COLORS,&pixels,nullptr,0);
     if(!dib) { DeleteDC(dc); throw std::runtime_error("Create font bitmap failed"); }
-    auto oldBitmap=SelectObject(dc,dib); std::memset(pixels,0,1024*512*4);
-    HFONT fontHandle=CreateFontW(-36,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-    auto oldFont=SelectObject(dc,fontHandle); SetTextColor(dc,RGB(255,255,255)); SetBkColor(dc,RGB(0,0,0)); SetBkMode(dc,OPAQUE);
-    for(int i=0;i<95;++i) {
-        wchar_t ch=static_cast<wchar_t>(i+32); SIZE size{}; GetTextExtentPoint32W(dc,&ch,1,&size); advances_[i]=static_cast<float>(size.cx);
-        TextOutW(dc,(i%21)*48+2,(i/21)*64,&ch,1);
+    auto oldBitmap=SelectObject(dc,dib); std::memset(pixels,0,atlasBytes);
+    SetTextColor(dc,RGB(255,255,255)); SetBkColor(dc,RGB(0,0,0)); SetBkMode(dc,OPAQUE);
+    // The largest current text is 94 logical pixels, or 188 pixels at 1440p.
+    // Select a raster size at least as large as its target, rather than enlarge
+    // the former single 36px font. All sizes share one atlas and UI draw call.
+    constexpr std::array sizes={40,96,192};int x=0,y=0,rowHeight=0;
+    for(size_t index=0;index<fonts_.size();++index) {
+        auto& font=fonts_[index];font.pixels=sizes[index];
+        HFONT handle=CreateFontW(-font.pixels,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        if(!handle) {SelectObject(dc,oldBitmap);DeleteObject(dib);DeleteDC(dc);throw std::runtime_error("Create system font failed");}
+        auto oldFont=SelectObject(dc,handle);TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);
+        for(int i=0;i<95;++i) {
+            wchar_t ch=static_cast<wchar_t>(i+32);SIZE extent{};GetTextExtentPoint32W(dc,&ch,1,&extent);
+            const int width=extent.cx+4,height=metrics.tmHeight+4;
+            if(x+width>fontAtlasSize) {x=0;y+=rowHeight;rowHeight=0;}
+            if(y+height>=fontAtlasSize-1) {
+                SelectObject(dc,oldFont);DeleteObject(handle);SelectObject(dc,oldBitmap);DeleteObject(dib);DeleteDC(dc);
+                throw std::runtime_error("Font atlas capacity exceeded");
+            }
+            font.glyphs[i]={x,y,width,height,static_cast<float>(extent.cx)};
+            TextOutW(dc,x+2,y+2,&ch,1);x+=width;rowHeight=std::max(rowHeight,height);
+        }
+        SelectObject(dc,oldFont);DeleteObject(handle);
     }
-    GdiFlush(); static_cast<Uint32*>(pixels)[512*1024-1]=0xffffffff;
+    GdiFlush(); static_cast<Uint32*>(pixels)[fontAtlasSize*fontAtlasSize-1]=0xffffffff;
     SDL_GPUTextureCreateInfo tex{}; tex.type=SDL_GPU_TEXTURETYPE_2D; tex.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    tex.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER; tex.width=1024; tex.height=512; tex.layer_count_or_depth=1; tex.num_levels=1;
+    tex.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER; tex.width=fontAtlasSize; tex.height=fontAtlasSize; tex.layer_count_or_depth=1; tex.num_levels=1;
     tex.sample_count=SDL_GPU_SAMPLECOUNT_1; atlas_=SDL_CreateGPUTexture(device_,&tex); require(atlas_!=nullptr,"Create font atlas");
-    void* mapped=SDL_MapGPUTransferBuffer(device_,upload_,true); require(mapped!=nullptr,"Map font upload");
-    std::memcpy(mapped,pixels,1024*512*4); SDL_UnmapGPUTransferBuffer(device_,upload_);
-    SelectObject(dc,oldFont); SelectObject(dc,oldBitmap); DeleteObject(fontHandle); DeleteObject(dib); DeleteDC(dc);
+    SDL_GPUTransferBufferCreateInfo transfer{};transfer.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;transfer.size=atlasBytes;
+    auto* fontUpload=SDL_CreateGPUTransferBuffer(device_,&transfer);require(fontUpload!=nullptr,"Create font upload");
+    void* mapped=SDL_MapGPUTransferBuffer(device_,fontUpload,false); require(mapped!=nullptr,"Map font upload");
+    std::memcpy(mapped,pixels,atlasBytes); SDL_UnmapGPUTransferBuffer(device_,fontUpload);
+    SelectObject(dc,oldBitmap); DeleteObject(dib); DeleteDC(dc);
     auto* cmd=SDL_AcquireGPUCommandBuffer(device_); require(cmd!=nullptr,"Acquire font command");
-    auto* copy=SDL_BeginGPUCopyPass(cmd); SDL_GPUTextureTransferInfo source{upload_,0,1024,512};
-    SDL_GPUTextureRegion region{}; region.texture=atlas_; region.w=1024; region.h=512; region.d=1;
+    auto* copy=SDL_BeginGPUCopyPass(cmd); SDL_GPUTextureTransferInfo source{fontUpload,0,fontAtlasSize,fontAtlasSize};
+    SDL_GPUTextureRegion region{}; region.texture=atlas_; region.w=fontAtlasSize; region.h=fontAtlasSize; region.d=1;
     SDL_UploadToGPUTexture(copy,&source,&region,false); SDL_EndGPUCopyPass(copy);
     require(SDL_SubmitGPUCommandBuffer(cmd),"Submit font"); require(SDL_WaitForGPUIdle(device_),"Wait font");
+    SDL_ReleaseGPUTransferBuffer(device_,fontUpload);
+    SDL_Log("Font atlas: %dx%d; raster sizes 40/96/192 px; largest current text 188 px at 1440p",fontAtlasSize,fontAtlasSize);
     SDL_GPUSamplerCreateInfo sampler{}; sampler.min_filter=SDL_GPU_FILTER_LINEAR; sampler.mag_filter=SDL_GPU_FILTER_LINEAR;
     sampler.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST; sampler.address_mode_u=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_v=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE; sampler.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -164,7 +186,7 @@ void Renderer::uiQuad(float x,float y,float w,float h,Color color,float u0,float
     const auto a=v(x,y,u0,v0),b=v(x+w,y,u1,v0),c=v(x+w,y+h,u1,v1),d=v(x,y+h,u0,v1);
     for(const auto& vertex:{a,b,c,a,c,d}) ui_.push_back(vertex);
 }
-void Renderer::rect(float x,float y,float w,float h,Color c) { uiQuad(x,y,w,h,c,1023.5f/1024,511.5f/512,1023.5f/1024,511.5f/512); }
+void Renderer::rect(float x,float y,float w,float h,Color c) { uiQuad(x,y,w,h,c,whiteUV,whiteUV,whiteUV,whiteUV); }
 void Renderer::line(float x1,float y1,float x2,float y2,float width,Color c) {
     const float dx=x2-x1,dy=y2-y1,length=std::hypot(dx,dy); if(length==0) return;
     const float nx=-dy/length*width*0.5f,ny=dx/length*width*0.5f;
@@ -176,14 +198,32 @@ void Renderer::line(float x1,float y1,float x2,float y2,float width,Color c) {
 void Renderer::ring(float x,float y,float radius,float width,Color c) {
     for(int i=0;i<64;++i) { const float a=2*pi*i/64,b=2*pi*(i+1)/64; line(x+std::cos(a)*radius,y+std::sin(a)*radius,x+std::cos(b)*radius,y+std::sin(b)*radius,width,c); }
 }
-float Renderer::textWidth(std::string_view label,float size) const { float width=0; for(unsigned char ch:label) if(ch>=32 && ch<127) width+=advances_[ch-32]*size/36; return width; }
+void Renderer::disc(float x,float y,float radius,Color color) {
+    const float scale=std::min(width_/1280.0f,height_/720.0f);
+    auto v=[&](float px,float py) {return vertex({(px*scale+(width_-1280*scale)*0.5f)/width_*2-1,1-(py*scale+(height_-720*scale)*0.5f)/height_*2,0},color);};
+    for(int i=0;i<32;++i) {
+        const float a=2*pi*i/32,b=2*pi*(i+1)/32;
+        ui_.push_back(v(x,y));ui_.push_back(v(x+std::cos(a)*radius,y+std::sin(a)*radius));ui_.push_back(v(x+std::cos(b)*radius,y+std::sin(b)*radius));
+    }
+}
+const Renderer::Font& Renderer::fontFor(float logicalSize) const {
+    const float pixels=logicalSize*std::min(width_/1280.0f,height_/720.0f);
+    for(const auto& font:fonts_) if(font.pixels>=pixels) return font;
+    return fonts_.back();
+}
+float Renderer::textWidth(std::string_view label,float size) const {
+    const auto& font=fontFor(size);float width=0;
+    for(unsigned char ch:label) if(ch>=32 && ch<127) width+=font.glyphs[ch-32].advance*size/font.pixels;
+    return width;
+}
 void Renderer::text(float x,float y,std::string_view label,float size,Color color) {
-    const float scale=size/36;
+    const auto& font=fontFor(size);const float scale=size/font.pixels;
     for(unsigned char ch:label) {
-        if(ch<32 || ch>=127) continue; const int i=ch-32;
-        const float u=static_cast<float>((i%21)*48),v=static_cast<float>((i/21)*64);
-        uiQuad(x-2*scale,y,48*scale,64*scale,color,u/1024,v/512,(u+48)/1024,(v+64)/512);
-        x+=advances_[i]*scale;
+        if(ch<32 || ch>=127) continue;const auto& glyph=font.glyphs[ch-32];
+        uiQuad(x-2*scale,y-2*scale,glyph.width*scale,glyph.height*scale,color,
+            static_cast<float>(glyph.x)/fontAtlasSize,static_cast<float>(glyph.y)/fontAtlasSize,
+            static_cast<float>(glyph.x+glyph.width)/fontAtlasSize,static_cast<float>(glyph.y+glyph.height)/fontAtlasSize);
+        x+=glyph.advance*scale;
     }
 }
 void Renderer::centered(float x,float y,std::string_view label,float size,Color c) { text(x-textWidth(label,size)*0.5f,y,label,size,c); }

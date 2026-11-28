@@ -163,6 +163,65 @@ int main() {
         check(near(s.stats().hitsPerSecond(),200.0/60),"hits per second uses active time");
         s.reset(mode,c); check(s.stats().shots==0 && near(s.stats().elapsed,0),"restart clears round stats");
     }
+    for (Mode mode : {Mode::GlideTrack, Mode::StrafeRecover}) {
+        Config config;
+        config.duration = 15;
+        Session score(23), path(23);
+        score.reset(mode, config);
+        path.reset(mode, config);
+        const Vec3 initial = score.targets().at(0).position;
+        score.tick(1, initial, initial);
+        check(score.targets().size() == 1 && score.stats().elapsed == 0, "tracking countdown freezes the single target and score");
+        score.start();
+        path.start();
+        check(!score.shoot(initial) && score.stats().shots == 0, "tracking ignores shots");
+        for (int frame = 0; frame < 360; ++frame) {
+            const Vec3 before = path.targets()[0].position;
+            path.tick(1.0 / 120);
+            score.tick(1.0 / 120, before, path.targets()[0].position);
+        }
+        const auto tracked = score.stats().tracking;
+        check(near(tracked.secondsOnTarget, 3) && near(tracked.longestStreak, 3), "staying on the moving target scores elapsed seconds without replacing it");
+        if (mode == Mode::StrafeRecover) {
+            check(tracked.turnSeconds > 0 && near(tracked.turnRate(), 100), "perfect aim also scores in turn windows");
+        }
+        score.pause();
+        const Vec3 pausedTarget = score.targets()[0].position;
+        score.tick(5, {0,0,-1}, {0,0,-1});
+        check(near(score.stats().elapsed, 3) && near(score.targets()[0].position.x, pausedTarget.x), "pause freezes tracking clock and path");
+        score.resume();
+        score.tick(100, {0,0,-1}, {0,0,-1});
+        check(score.phase() == Phase::Finished && near(score.stats().elapsed, 15), "tracking finishes at exact round duration");
+        check(near(score.stats().tracking.secondsOnTarget, 3) && near(score.stats().trackingRate(), 20), "off-target time and clipped final frame count towards denominator");
+        if (mode == Mode::StrafeRecover) {
+            check(score.stats().tracking.turnSeconds > tracked.turnSeconds &&
+                near(score.stats().tracking.turnSecondsOnTarget, tracked.turnSecondsOnTarget), "missed turns contribute only to denominator");
+        }
+        score.reset(mode, config);
+        check(score.stats().tracking.secondsOnTarget == 0 && score.stats().tracking.longestStreak == 0, "restart clears tracking stats");
+        auto fixedAim = [&](int fps) {
+            Session attempt(67);
+            attempt.reset(mode, config);
+            attempt.start();
+            double lastYaw=0;
+            for (int frame=0; frame<fps*15; ++frame) {
+                attempt.tick(1.0/fps, {0,0,1}, {0,0,1});
+                const auto position=attempt.targets().front().position;
+                const double yaw=std::atan2(position.x,position.z)/radians(1);
+                const double pitch=std::atan2(position.y,std::hypot(position.x,position.z))/radians(1);
+                const double bound=mode==Mode::GlideTrack?30.0:28.0;
+                const double maxSpeed=mode==Mode::GlideTrack?45.0:80.0;
+                check(std::abs(yaw)<=bound+0.001 && std::abs(yaw-lastYaw)*fps<=maxSpeed+0.02, "tracking stays in bounds without angular jumps");
+                check(std::abs(pitch)<=(mode==Mode::GlideTrack?8.001:0.001), "tracking respects vertical movement range");
+                lastYaw=yaw;
+            }
+            return attempt;
+        };
+        const auto at60=fixedAim(60), at144=fixedAim(144);
+        const auto displacement=at60.targets().front().position-at144.targets().front().position;
+        check(dot(displacement,displacement)<1e-8, "seeded trajectory is independent of update frequency");
+        check(near(at60.stats().trackingRate(),at144.stats().trackingRate(),0.5), "time-based score agrees at 60 and 144 Hz within half a percentage point");
+    }
     const auto temp=std::filesystem::temp_directory_path()/("joystick-tests-"+std::to_string(std::random_device{}()));
     std::filesystem::create_directories(temp);
     c.horizontalSpeed=420; c.deadzone=0.07f; c.invertY=true; c.vsync=false;c.curve=ResponseCurve::ReverseS;c.curveStrength=0.75f;
@@ -170,8 +229,19 @@ int main() {
     auto loaded=loadConfig(temp/"settings.ini");
     check(near(loaded.horizontalSpeed,420) && near(loaded.deadzone,0.07) && loaded.invertY && !loaded.vsync,"settings round trip");
     check(loaded.curve==ResponseCurve::ReverseS && near(loaded.curveStrength,0.75),"response curve and strength round trip");
-    for(int width:{1920,2560}) for(bool fullscreen:{false,true}) {
-        Config display;display.resolutionWidth=width;display.resolutionHeight=width==1920?1080:1440;display.fullscreen=fullscreen;
+    for(const auto style:{Crosshair::Original,Crosshair::SmallCross,Crosshair::Dot}) {
+        Config reticle;reticle.crosshair=style;
+        check(saveConfig(temp/"settings.ini",reticle),"save crosshair style");
+        check(loadConfig(temp/"settings.ini").crosshair==style,"crosshair style round trip");
+    }
+    for(int invalid:{-1,3,99}) {
+        {std::ofstream f(temp/"settings.ini");f<<"crosshair="<<invalid<<'\n';}
+        check(loadConfig(temp/"settings.ini").crosshair==Crosshair::Original,"invalid crosshair falls back to original");
+    }
+    Config badCrosshair;badCrosshair.crosshair=static_cast<Crosshair>(-1);badCrosshair.sanitize();
+    check(badCrosshair.crosshair==Crosshair::Original,"invalid in-memory crosshair falls back");
+    for(int width:{1280,1920,2560}) for(bool fullscreen:{false,true}) {
+        Config display;display.resolutionWidth=width;display.resolutionHeight=width*9/16;display.fullscreen=fullscreen;
         check(saveConfig(temp/"settings.ini",display),"save display settings");
         const auto saved=loadConfig(temp/"settings.ini");
         check(saved.resolutionWidth==width && saved.resolutionHeight==display.resolutionHeight && saved.fullscreen==fullscreen,"resolution and window/fullscreen mode round trip");
@@ -181,6 +251,7 @@ int main() {
     check(near(loaded.horizontalSpeed,30) && near(loaded.deadzone,0.4) && loaded.duration==15,"invalid config bounded safely");
     check(loaded.curve==ResponseCurve::Linear && near(loaded.curveStrength,0.5),"legacy settings retain linear behavior");
     check(loaded.resolutionWidth==1920 && loaded.resolutionHeight==1080 && !loaded.fullscreen,"legacy settings default to 1080p windowed");
+    check(loaded.crosshair==Crosshair::Original && Config{}.crosshair==Crosshair::Original,"legacy and default settings retain original crosshair");
     for(auto size:{std::pair{0,0},std::pair{1920,1440},std::pair{3840,2160},std::pair{-1,1080}}) {
         Config display;display.resolutionWidth=size.first;display.resolutionHeight=size.second;display.sanitize();
         check(display.resolutionWidth==1920 && display.resolutionHeight==1080,"unsupported resolution pairs fall back together");
@@ -197,6 +268,14 @@ int main() {
     { std::ofstream f(temp/"history.csv",std::ios::app); f<<"bad row\nGRIDSHOT,100,0,60\nSIXSHOT,1,2,-1\n"; }
     const auto records=loadRecords(temp/"history.csv");
     check(records.size()==1 && records[0].hits==10 && records[0].mode==Mode::Sixshot,"history loads valid records and rejects invalid rows");
+    check(appendRecord(temp/"history.csv", {Mode::GlideTrack,0,0,60,{42,12,0,0}}), "save Glide Track result");
+    check(appendRecord(temp/"history.csv", {Mode::StrafeRecover,0,0,60,{39.25,4.5,20,11}}), "save Strafe Recover result");
+    {std::ofstream f(temp/"history.csv",std::ios::app); f<<"GLIDE_TRACK,60,61,0,0,0\nSTRAFE_RECOVER,60,40,7,5,6\n";}
+    const auto mixed=loadRecords(temp/"history.csv");
+    check(mixed.size()==3 && mixed[0].hits==10 && mixed[1].mode==Mode::GlideTrack && mixed[2].mode==Mode::StrafeRecover,
+        "load mixed static and tracking history and reject impossible tracking rows");
+    check(near(mixed[1].tracking.rate(60),70) && near(mixed[2].tracking.turnRate(),55) &&
+        near(mixed[2].tracking.secondsOnTarget,39.25) && near(mixed[2].tracking.longestStreak,4.5), "tracking history keeps fractional seconds and turn scores");
     std::filesystem::remove_all(temp);
     std::cout<<"PASS: "<<checks<<" behavior checks\n";
 }

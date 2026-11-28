@@ -46,6 +46,8 @@ struct Camera {
     Vec2 rotateDegrees(Vec2 degrees);
     Vec2 turn(Vec2 input, float horizontalSpeed, float verticalSpeed, float seconds, bool invertY=false);
 };
+enum class Crosshair { Original, SmallCross, Dot, Count };
+const char* crosshairName(Crosshair style);
 struct Config {
     float horizontalSpeed=360, verticalSpeed=240, deadzone=0.10f, fov=100, targetScale=1, volume=0.35f;
     int duration=60;
@@ -54,18 +56,27 @@ struct Config {
     float curveStrength=0.5f;
     int resolutionWidth=1920,resolutionHeight=1080;
     bool fullscreen=false;
+    Crosshair crosshair=Crosshair::Original;
     void sanitize();
 };
 Config loadConfig(const std::filesystem::path& path);
 bool saveConfig(const std::filesystem::path& path, const Config& config);
-enum class Mode { Gridshot, Sixshot };
+enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover };
 const char* modeName(Mode mode);
+constexpr bool isTracking(Mode mode) { return mode == Mode::GlideTrack || mode == Mode::StrafeRecover; }
 enum class Phase { Ready, Running, Paused, Finished };
 struct Target { Vec3 position; float radius; int cell; };
 bool rayHitsSphere(Vec3 origin, Vec3 direction, Vec3 center, float radius);
+struct TrackingStats {
+    double secondsOnTarget{}, longestStreak{}, turnSeconds{}, turnSecondsOnTarget{};
+    double rate(double elapsed) const { return elapsed > 0 ? 100 * secondsOnTarget / elapsed : 0; }
+    double turnRate() const { return turnSeconds > 0 ? 100 * turnSecondsOnTarget / turnSeconds : 0; }
+};
 struct Stats {
     int shots{}, hits{};
     double elapsed{};
+    TrackingStats tracking;
+    double trackingRate() const { return tracking.rate(elapsed); }
     double accuracy() const { return shots ? 100.0*hits/shots : 0; }
     double hitsPerSecond() const { return elapsed>0 ? hits/elapsed : 0; }
 };
@@ -74,7 +85,7 @@ public:
     explicit Session(unsigned seed=std::random_device{}()) : random_(seed) {}
     void reset(Mode mode, const Config& config);
     void start();
-    void tick(double seconds);
+    void tick(double seconds, Vec3 aimBefore={}, Vec3 aimAfter={});
     void pause();
     void resume();
     bool shoot(Vec3 direction);
@@ -82,9 +93,20 @@ public:
     Mode mode() const { return mode_; }
     const std::vector<Target>& targets() const { return targets_; }
     const Stats& stats() const { return stats_; }
+    bool onTarget() const { return onTarget_; }
     double remaining() const { return duration_-stats_.elapsed; }
 private:
     Target spawn(int previous=-1);
+    void nextTrackingLeg(double start, double yaw, int direction);
+    Vec3 trackingPosition(double time) const;
+    void advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter);
+    struct TrackingLeg {
+        double start{}, from{}, to{}, duration{}, ramp{};
+        int direction{1};
+        double end() const { return start + duration; }
+    } leg_;
+    double pitchPeriod_{}, streak_{};
+    bool onTarget_{};
     std::mt19937 random_;
     std::vector<Target> targets_;
     Phase phase_=Phase::Ready;
@@ -93,7 +115,7 @@ private:
     double duration_=60;
     float scale_=1;
 };
-struct Record { Mode mode; int hits{}, shots{}; double seconds{}; };
+struct Record { Mode mode; int hits{}, shots{}; double seconds{}; TrackingStats tracking; };
 bool appendRecord(const std::filesystem::path& path, const Record& record);
 std::vector<Record> loadRecords(const std::filesystem::path& path);
 } // namespace joy

@@ -23,8 +23,15 @@ std::string speedNumber(float value) { if(std::abs(value)<0.05f) value=0;return 
 float axis(Sint16 value) { return value<0?value/32768.0f:value/32767.0f; }
 std::filesystem::path utf8Path(const char* value) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(value))); }
 enum class Screen { Home, Settings, Countdown, Playing, Paused, Results };
-constexpr int settingCount=13;
-constexpr float settingTop=160,settingStep=32,settingHeight=29;
+constexpr int settingCount=14;
+constexpr float settingTop=160,settingStep=29,settingHeight=26;
+constexpr std::array homeModes={Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover};
+constexpr int homeSettings=static_cast<int>(homeModes.size()), homeQuit=homeSettings+1;
+struct ModeCard { float x, y, width; };
+constexpr float cardHeight=136;
+constexpr ModeCard modeCard(int index) {
+    return {index%2 == 0 ? 72.0f : 650.0f, index<2 ? 208.0f : 364.0f, index%2 == 0 ? 550.0f : 558.0f};
+}
 struct Input {
     bool up{},down{},left{},right{},confirm{},back{},restart{},fire{},click{};
     float mouseX{},mouseY{},deltaX{},deltaY{};
@@ -49,6 +56,7 @@ private:
     void drawSettings();
     void drawCurve();
     void drawHUD();
+    void drawCrosshair(float x,float y,bool feedback=true);
     void drawPause();
     void drawResults();
     void beginRound(Mode mode);
@@ -60,6 +68,7 @@ private:
     void sound(bool hit);
     void saveSettings();
     bool applyDisplay(const Config& settings);
+    void syncRenderResolution(const Config& settings);
     void changeDisplay(Config settings);
     void restoreDefaults();
     void adjust(int direction);
@@ -70,6 +79,8 @@ private:
     void smokeStep();
     void verifyInput();
     void verifyDisplay();
+    void verifyAppearance();
+    void verifyTracking();
     int profile();
     bool inside(float x,float y,float w,float h) const { return mouse_.x>=x && mouse_.x<x+w && mouse_.y>=y && mouse_.y<y+h; }
     std::filesystem::path data_;
@@ -99,12 +110,12 @@ void App::init() {
     SDL_SetWindowMinimumSize(window_,960,540);
     if(!applyDisplay(config_)) {config_.fullscreen=false;applyDisplay(config_);}
     renderer_=std::make_unique<Renderer>(); renderer_->init(window_,smoke_); renderer_->vsync(config_.vsync);
-    renderer_->resolution(config_.resolutionWidth,config_.resolutionHeight);
+    syncRenderResolution(config_);
     SDL_AudioSpec spec{}; spec.format=SDL_AUDIO_F32;spec.channels=1;spec.freq=48000;
     audio_=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
     if(audio_) SDL_ResumeAudioStreamDevice(audio_); else SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,"Audio unavailable: %s",SDL_GetError());
     scanPads(); session_.reset(Mode::Gridshot,config_);
-    if(smoke_) {verifyInput();verifyDisplay();}
+    if(smoke_) {verifyInput();verifyDisplay();verifyAppearance();verifyTracking();}
     SDL_Log("App initialized; settings: %s",data_.string().c_str());
 }
 void App::scanPads() {
@@ -198,6 +209,12 @@ void App::saveSettings() {
     config_.sanitize();
     if(!saveConfig(data_/"settings.ini",config_)) { notice_="Could not save settings";SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Cannot save settings"); }
 }
+void App::syncRenderResolution(const Config& settings) {
+    if(!renderer_) return;
+    int w=settings.resolutionWidth,h=settings.resolutionHeight;
+    if(settings.fullscreen && (!SDL_GetWindowSizeInPixels(window_,&w,&h) || w<=0 || h<=0)) return;
+    renderer_->resolution(w,h);
+}
 bool App::applyDisplay(const Config& settings) {
     auto failed=[&]() {
         notice_="Display change failed: "+std::string(SDL_GetError());
@@ -214,10 +231,11 @@ bool App::applyDisplay(const Config& settings) {
         SDL_SetWindowPosition(window_,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);
     }
     if(((SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN)!=0)!=settings.fullscreen) return failed();
-    if(renderer_) renderer_->resolution(settings.resolutionWidth,settings.resolutionHeight);
+    syncRenderResolution(settings);
     setCapture();
     int w=0,h=0;SDL_GetWindowSizeInPixels(window_,&w,&h);
-    SDL_Log("Display applied: render=%dx%d; mode=%s; windowPixels=%dx%d",settings.resolutionWidth,settings.resolutionHeight,settings.fullscreen?"fullscreen":"windowed",w,h);
+    SDL_Log("Display applied: render=%dx%d; mode=%s; windowPixels=%dx%d; windowPreference=%dx%d",
+        settings.fullscreen?w:settings.resolutionWidth,settings.fullscreen?h:settings.resolutionHeight,settings.fullscreen?"fullscreen":"windowed",w,h,settings.resolutionWidth,settings.resolutionHeight);
     return true;
 }
 void App::changeDisplay(Config settings) {
@@ -231,10 +249,15 @@ void App::restoreDefaults() {
 }
 void App::finish() {
     screen_=Screen::Results;angularVelocity_={};selection_=0;setCapture();
-    const auto& s=session_.stats(); Record record{session_.mode(),s.hits,s.shots,s.elapsed};
+    const auto& s=session_.stats(); Record record{session_.mode(),s.hits,s.shots,s.elapsed,s.tracking};
     if(!appendRecord(data_/"history.csv",record)) notice_="Could not save result";
     else records_.push_back(record);
-    SDL_Log("Round finished: %s; hits=%d; shots=%d; activeSeconds=%.3f",modeName(session_.mode()),s.hits,s.shots,s.elapsed);
+    if (isTracking(session_.mode())) {
+        SDL_Log("Round finished: %s; onTargetSeconds=%.3f; trackingRate=%.2f%%; activeSeconds=%.3f",
+            modeName(session_.mode()),s.tracking.secondsOnTarget,s.trackingRate(),s.elapsed);
+    } else {
+        SDL_Log("Round finished: %s; hits=%d; shots=%d; activeSeconds=%.3f",modeName(session_.mode()),s.hits,s.shots,s.elapsed);
+    }
 }
 void App::sound(bool hit) {
     if(!audio_ || config_.volume<=0) return;
@@ -264,10 +287,17 @@ void App::adjust(int direction) {
     case 9: config_.invertY=!config_.invertY;break;
     case 10: config_.vsync=!config_.vsync;renderer_->vsync(config_.vsync);break;
     case 11: {
-        Config next=config_;next.resolutionWidth=config_.resolutionWidth==1920?2560:1920;next.resolutionHeight=next.resolutionWidth==1920?1080:1440;
+        if(config_.fullscreen) return;
+        constexpr std::array widths={1280,1920,2560};
+        const int index=static_cast<int>(std::find(widths.begin(),widths.end(),config_.resolutionWidth)-widths.begin());
+        Config next=config_;next.resolutionWidth=widths[(index+direction+3)%3];next.resolutionHeight=next.resolutionWidth*9/16;
         changeDisplay(next);return;
     }
     case 12: {Config next=config_;next.fullscreen=!next.fullscreen;changeDisplay(next);return;}
+    case 13: {
+        constexpr int count=static_cast<int>(Crosshair::Count);
+        config_.crosshair=static_cast<Crosshair>((static_cast<int>(config_.crosshair)+direction+count)%count);break;
+    }
     default: break;
     }
     config_.sanitize();saveSettings();
@@ -275,10 +305,12 @@ void App::adjust(int direction) {
 void App::handleClick(Input& in) {
     if(!in.click) return;
     if(screen_==Screen::Home) {
-        if(inside(72,260,550,236)) {selection_=0;in.confirm=true;}
-        else if(inside(650,260,558,236)) {selection_=1;in.confirm=true;}
-        else if(inside(72,548,240,56)) {selection_=2;in.confirm=true;}
-        else if(inside(334,548,160,56)) {selection_=3;in.confirm=true;}
+        for (int i=0;i<homeSettings;++i) {
+            const auto card=modeCard(i);
+            if (inside(card.x,card.y,card.width,cardHeight)) {selection_=i;in.confirm=true;return;}
+        }
+        if(inside(72,548,240,56)) {selection_=homeSettings;in.confirm=true;}
+        else if(inside(334,548,160,56)) {selection_=homeQuit;in.confirm=true;}
     } else if(screen_==Screen::Settings) {
         for(int i=0;i<settingCount;++i) if(inside(72,settingTop+i*settingStep,710,settingHeight)) { selection_=i;adjust(mouse_.x<625?-1:1); }
         if(inside(72,620,240,52)) in.back=true;
@@ -296,12 +328,12 @@ void App::update(Input& in,double seconds) {
     handleClick(in);
     const int nav=(in.down?1:0)-(in.up?1:0);
     if(screen_==Screen::Home) {
-        selection_=(selection_+nav+4)%4;
-        if(in.left||in.right) selection_=selection_<2?1-selection_:5-selection_;
+        selection_=(selection_+2*nav+6)%6;
+        if(in.left||in.right) selection_^=1;
         if(in.back) running_=false;
         if(in.confirm) {
-            if(selection_<2) beginRound(selection_==0?Mode::Gridshot:Mode::Sixshot);
-            else if(selection_==2) {settingsReturn_=Screen::Home;screen_=Screen::Settings;selection_=0;}
+            if(selection_<homeSettings) beginRound(homeModes[selection_]);
+            else if(selection_==homeSettings) {settingsReturn_=Screen::Home;screen_=Screen::Settings;selection_=0;}
             else running_=false;
         }
     } else if(screen_==Screen::Settings) {
@@ -312,6 +344,8 @@ void App::update(Input& in,double seconds) {
     } else if(screen_==Screen::Playing || screen_==Screen::Countdown) {
         if(in.back) {pause("Take a breath. Pick up where you left off.");return;}
         if(in.restart) {beginRound(session_.mode());return;}
+        const bool tracking=isTracking(session_.mode());
+        const Vec3 aimBefore=tracking?camera_.forward():Vec3{};
         const Vec2 stick=responseStick(rawStick_,config_.deadzone,config_.curve,config_.curveStrength);
         if(std::isfinite(seconds) && seconds>0) {
             const auto stickMotion=camera_.turn(stick,config_.horizontalSpeed,config_.verticalSpeed,static_cast<float>(seconds),config_.invertY);
@@ -320,9 +354,9 @@ void App::update(Input& in,double seconds) {
         }
         if(screen_==Screen::Countdown) {countdown_-=seconds;if(countdown_<=0) {session_.start();screen_=Screen::Playing;}}
         else {
-            session_.tick(seconds);
+            session_.tick(seconds,aimBefore,tracking?camera_.forward():Vec3{});
             if(session_.phase()==Phase::Finished) {finish();return;}
-            if(in.fire) shot();
+            if(in.fire && !tracking) shot();
         }
     } else if(screen_==Screen::Paused) {
         selection_=(selection_+nav+4)%4;
@@ -352,23 +386,24 @@ void App::button(int,float x,float y,float w,const std::string& label,bool selec
     r.centered(x+w*0.5f,y+12,label,20,selected?Color{0.025f,0.07f,0.065f}:white);
 }
 void App::drawHome() {
-    auto& r=*renderer_;backdrop();header("AIM TRAINER / 0.1");
-    r.text(72,119,"Make every shot count.",48);r.text(74,190,"Two drills. One focus. Build speed and precision with your controller.",20,muted);
-    for(int i=0;i<2;++i) {
-        const float x=i?650.0f:72.0f,w=i?558.0f:550.0f;const Color accent=i?orange:teal;
+    auto& r=*renderer_;backdrop();header("AIM TRAINER");
+    r.text(72,119,"Choose a drill",48);
+    constexpr std::array labels={"CLICKING / SPEED", "CLICKING / PRECISION", "TRACKING / SMOOTHNESS", "TRACKING / REACTIVITY"};
+    constexpr std::array descriptions={"Switch quickly between large targets.", "Aim precisely at six small targets.",
+        "Stay on a target that glides and rises.", "Stay with a target as it changes direction."};
+    for(int i=0;i<homeSettings;++i) {
+        const auto [x,y,w]=modeCard(i);
+        const Color accent=i%2==0?teal:orange;
         const bool selected=selection_==i;
-        r.rect(x,260,w,236,selected?Color{0.085f,0.145f,0.17f}:Color{0.05f,0.085f,0.11f});
-        r.rect(x,260,w,3,selected?accent:Color{0.15f,0.21f,0.24f});
-        r.text(x+28,282,i?"02 / PRECISION":"01 / SPEED",14,accent);
-        r.text(x+28,318,i?"SIXSHOT":"GRIDSHOT",36);
-        r.text(x+28,379,i?"Small targets. Deliberate aim.":"Find your rhythm. Keep moving.",18,muted);
-        r.text(x+28,446,i?"6 TARGETS":"3 TARGETS",13,muted);
-        r.text(x+w-118,446,selected?"A  START":"SELECT",13,selected?accent:muted);
-        if(i==0) {
-            r.ring(x+w-113,324,17,9,accent);r.ring(x+w-78,371,17,9,accent);r.ring(x+w-145,385,17,9,accent);
-        } else for(int j=0;j<6;++j) r.ring(x+w-145+(j%3)*31.0f,333+(j/3)*37.0f,5,5,accent);
+        r.rect(x,y,w,cardHeight,selected?Color{0.085f,0.145f,0.17f}:Color{0.05f,0.085f,0.11f});
+        r.rect(x,y,w,3,selected?accent:Color{0.15f,0.21f,0.24f});
+        r.text(x+24,y+17,labels[i],13,accent);
+        r.text(x+24,y+40,modeName(homeModes[i]),31);
+        r.text(x+24,y+92,descriptions[i],16,muted);
+        if (selected) r.text(x+w-96,y+22,"A START",13,accent);
     }
-    button(2,72,548,240,"Settings",selection_==2);button(3,334,548,160,"Quit",selection_==3);
+    button(homeSettings,72,548,240,"Settings",selection_==homeSettings);
+    button(homeQuit,334,548,160,"Quit",selection_==homeQuit);
     r.text(740,552,number(config_.duration)+" SEC ROUNDS",15,muted);r.text(740,578,std::string(curveName(config_.curve))+" INPUT / NO AIM ASSIST",13,teal);
     r.rect(72,644,1136,1,{0.15f,0.20f,0.23f});
     r.text(72,666,"D-PAD / LEFT STICK  Navigate     A / ENTER  Select",14,muted);
@@ -378,10 +413,11 @@ void App::drawHome() {
 void App::drawSettings() {
     auto& r=*renderer_;backdrop();header("SETTINGS");
     r.text(72,110,"Find your feel.",34);r.text(810,124,"INPUT MONITOR",15,teal);
-    const std::array<std::string,settingCount> labels={"Horizontal max speed","Vertical max speed","Radial deadzone","Response curve","Curve strength","Horizontal FOV","Target size","Round duration","Sound volume","Invert vertical aim","VSync","Resolution","Fullscreen"};
-    const std::array<std::string,settingCount> values={number(config_.horizontalSpeed)+" deg/s",number(config_.verticalSpeed)+" deg/s",number(config_.deadzone*100)+" %",curveName(config_.curve),config_.curve==ResponseCurve::Linear?"N/A":number(config_.curveStrength*100)+" %",number(config_.fov)+" deg",number(config_.targetScale*100)+" %",number(config_.duration)+" sec",number(config_.volume*100)+" %",config_.invertY?"ON":"OFF",config_.vsync?"ON":"OFF",number(config_.resolutionWidth)+" x "+number(config_.resolutionHeight),config_.fullscreen?"ON":"OFF"};
+    const std::array<std::string,settingCount> labels={"Horizontal max speed","Vertical max speed","Radial deadzone","Response curve","Curve strength","Horizontal FOV","Target size","Round duration","Sound volume","Invert vertical aim","VSync","Resolution","Fullscreen","Crosshair"};
+    const std::string resolution=config_.fullscreen?number(r.renderWidth())+" x "+number(r.renderHeight()):number(config_.resolutionWidth)+" x "+number(config_.resolutionHeight);
+    const std::array<std::string,settingCount> values={number(config_.horizontalSpeed)+" deg/s",number(config_.verticalSpeed)+" deg/s",number(config_.deadzone*100)+" %",curveName(config_.curve),config_.curve==ResponseCurve::Linear?"N/A":number(config_.curveStrength*100)+" %",number(config_.fov)+" deg",number(config_.targetScale*100)+" %",number(config_.duration)+" sec",number(config_.volume*100)+" %",config_.invertY?"ON":"OFF",config_.vsync?"ON":"OFF",resolution,config_.fullscreen?"ON":"OFF",crosshairName(config_.crosshair)};
     for(int i=0;i<settingCount;++i) {
-        const float y=settingTop+i*settingStep;const bool selected=selection_==i,disabled=i==4 && config_.curve==ResponseCurve::Linear;
+        const float y=settingTop+i*settingStep;const bool selected=selection_==i,disabled=(i==4 && config_.curve==ResponseCurve::Linear) || (i==11 && config_.fullscreen);
         r.rect(72,y,710,settingHeight,selected?Color{0.09f,0.16f,0.18f}:Color{0.04f,0.07f,0.09f});
         if(selected) r.rect(72,y,3,settingHeight,teal);
         r.text(92,y+2,labels[i],17,selected && !disabled?white:muted);
@@ -395,12 +431,13 @@ void App::drawSettings() {
     r.ring(cx+rawStick_.x*radius,cy+rawStick_.y*radius,5,4,orange);
     const auto effective=responseStick(rawStick_,config_.deadzone,config_.curve,config_.curveStrength);
     r.ring(cx+effective.x*radius,cy+effective.y*radius,3,3,teal);
+    r.text(1115,178,"CROSSHAIR",11,muted);r.rect(1114,204,90,60,{0.025f,0.04f,0.055f});drawCrosshair(1159,234,false);
     r.text(810,310,"RAW",13,orange);r.text(940,310,"AFTER CURVE",13,teal);
     r.text(810,334,"X "+number(rawStick_.x,3)+"    Y "+number(rawStick_.y,3),15);
     r.text(810,358,"EXPECTED H "+speedNumber(effective.x*config_.horizontalSpeed)+"   V "+speedNumber(effective.y*config_.verticalSpeed*(config_.invertY?1.0f:-1.0f)),14,teal);
     r.text(810,378,"deg/s / before camera limits",12,muted);
     drawCurve();
-    r.text(72,586,"Size & duration apply next round. Other settings apply now.",14,muted);
+    r.text(72,586,config_.fullscreen?"Fullscreen uses desktop resolution. Window size is remembered.":"Size & duration apply next round. Other settings apply now.",14,muted);
     button(11,72,620,240,"B / ESC   Back",true);button(12,334,620,220,"Restore defaults",false);
     r.text(640,635,"D-PAD Adjust   X Defaults   ALT+ENTER Fullscreen",13,muted);
 }
@@ -441,27 +478,47 @@ void App::drawCurve() {
 }
 void App::drawHUD() {
     auto& r=*renderer_;const auto& stats=session_.stats();
+    const bool tracking=isTracking(session_.mode());
     r.rect(0,0,1280,112,{0.018f,0.03f,0.04f,0.88f});
-    r.text(42,24,modeName(session_.mode()),15,teal);r.text(42,53,number(stats.hits)+" HITS",26);
+    r.text(42,24,modeName(session_.mode()),15,teal);
+    r.text(42,53,tracking?number(stats.tracking.secondsOnTarget,1)+" s ON TARGET":number(stats.hits)+" HITS",26);
     const int remaining=static_cast<int>(std::ceil(session_.remaining()));
     const std::string time=number(remaining/60)+":"+(remaining%60<10?"0":"")+number(remaining%60);
     r.centered(640,17,time,43,remaining<=10?orange:white);
     r.centered(640,75,"TIME REMAINING",11,muted);
-    const std::string accuracy=number(stats.accuracy(),1)+" %";
-    r.text(1238-r.textWidth(accuracy,26),28,accuracy,26);r.text(1128,72,"ACCURACY",12,muted);
+    const std::string accuracy=number(tracking?stats.trackingRate():stats.accuracy(),1)+" %";
+    r.text(1238-r.textWidth(accuracy,26),28,accuracy,26);
+    const std::string rateLabel=tracking?"TRACKING RATE":"ACCURACY";
+    r.text(1238-r.textWidth(rateLabel,12),72,rateLabel,12,muted);
     r.rect(0,110,1280,2,{0.14f,0.20f,0.23f});r.rect(0,110,static_cast<float>(1280*session_.remaining()/(stats.elapsed+session_.remaining())),2,teal);
-    // Actual camera ray goes through the physical window center.
-    const Color cross=hitFlash_>0?teal:(missFlash_>0?orange:white);
-    r.line(626,360,634,360,4,{0,0,0,0.9f});r.line(646,360,654,360,4,{0,0,0,0.9f});
-    r.line(640,346,640,354,4,{0,0,0,0.9f});r.line(640,366,640,374,4,{0,0,0,0.9f});
-    r.line(627,360,634,360,1.5f,cross);r.line(646,360,653,360,1.5f,cross);
-    r.line(640,347,640,354,1.5f,cross);r.line(640,366,640,373,1.5f,cross);r.rect(639,359,2,2,cross);
-    if(hitFlash_>0) {r.line(630,350,635,355,2,teal);r.line(645,365,650,370,2,teal);r.line(645,355,650,350,2,teal);r.line(630,370,635,365,2,teal);}
+    drawCrosshair(640,360);
     r.rect(32,574,352,74,{0.018f,0.03f,0.04f,0.88f});
     r.text(48,582,"CAMERA SPEED / deg/s",12,muted);
     r.text(48,608,"H "+speedNumber(angularVelocity_.x)+"    V "+speedNumber(angularVelocity_.y),20,teal);
-    r.text(32,669,"RT / CLICK  Shoot     MENU / ESC  Pause     X / R  Restart",14,muted);
-    r.text(1090,669,number(stats.hitsPerSecond(),2)+" HITS / SEC",13,teal);
+    r.text(32,669,tracking?"Keep the crosshair on the target     MENU / ESC  Pause     X / R  Restart":
+        "RT / CLICK  Shoot     MENU / ESC  Pause     X / R  Restart",14,muted);
+    if (!tracking) r.text(1090,669,number(stats.hitsPerSecond(),2)+" HITS / SEC",13,teal);
+}
+void App::drawCrosshair(float x,float y,bool feedback) {
+    auto& r=*renderer_;
+    const Color color=feedback?(hitFlash_>0?teal:(missFlash_>0?orange:white)):white;
+    const Color outline{0,0,0,0.9f};
+    switch(config_.crosshair) {
+    case Crosshair::SmallCross:
+        r.rect(x-7,y-1.5f,14,3,outline);r.rect(x-1.5f,y-7,3,14,outline);
+        r.rect(x-6,y-0.5f,12,1,color);r.rect(x-0.5f,y-6,1,12,color);break;
+    case Crosshair::Dot:
+        r.disc(x,y,2.5f,outline);r.disc(x,y,1.5f,color);break;
+    default:
+        r.line(x-14,y,x-6,y,4,outline);r.line(x+6,y,x+14,y,4,outline);
+        r.line(x,y-14,x,y-6,4,outline);r.line(x,y+6,x,y+14,4,outline);
+        r.line(x-13,y,x-6,y,1.5f,color);r.line(x+6,y,x+13,y,1.5f,color);
+        r.line(x,y-13,x,y-6,1.5f,color);r.line(x,y+6,x,y+13,1.5f,color);r.rect(x-1,y-1,2,2,color);break;
+    }
+    if(feedback && hitFlash_>0) {
+        r.line(x-10,y-10,x-5,y-5,2,teal);r.line(x+5,y+5,x+10,y+10,2,teal);
+        r.line(x+5,y-5,x+10,y-10,2,teal);r.line(x-10,y+10,x-5,y+5,2,teal);
+    }
 }
 void App::drawPause() {
     auto& r=*renderer_;backdrop(0.92f);r.centered(640,170,"PAUSED",46);
@@ -474,19 +531,43 @@ void App::drawResults() {
     auto& r=*renderer_;backdrop();header("ROUND COMPLETE");
     r.text(72,125,"Good work. Go again?",46);r.text(74,195,std::string(modeName(session_.mode()))+" / "+number(session_.stats().elapsed)+" SECONDS",18,teal);
     const auto& s=session_.stats();
-    const std::array<std::string,4> values={number(s.hits),number(s.accuracy(),1)+"%",number(s.hitsPerSecond(),2),number(s.shots)};
-    const std::array<std::string,4> labels={"TARGETS HIT","ACCURACY","HITS / SECOND","SHOTS FIRED"};
-    for(int i=0;i<4;++i) {const float x=72+i*288.0f;r.rect(x,270,266,142,{0.055f,0.09f,0.115f});r.text(x+24,286,values[i],45,i==0?teal:white);r.text(x+24,369,labels[i],13,muted);}
+    const bool tracking=isTracking(session_.mode());
+    const auto& t=s.tracking;
+    const std::array<std::string,4> values=tracking?
+        std::array<std::string,4>{number(s.trackingRate(),1)+"%",number(t.secondsOnTarget,2)+" s",number(t.longestStreak,2)+" s",
+            t.turnSeconds>0?number(t.turnRate(),1)+"%":"--"}:
+        std::array<std::string,4>{number(s.hits),number(s.accuracy(),1)+"%",number(s.hitsPerSecond(),2),number(s.shots)};
+    const std::array labels=tracking?std::array{"TRACKING RATE","TIME ON TARGET","LONGEST STREAK","AFTER TURN / 0.5 S"}:
+        std::array{"TARGETS HIT","ACCURACY","HITS / SECOND","SHOTS FIRED"};
+    const int cards=session_.mode()==Mode::GlideTrack?3:4;
+    const float step=1158.0f/cards;
+    for(int i=0;i<cards;++i) {
+        const float x=72+i*step;
+        r.rect(x,270,step-22,142,{0.055f,0.09f,0.115f});
+        r.text(x+24,286,values[i],45,i==0?teal:white);
+        r.text(x+24,369,labels[i],13,muted);
+    }
     r.text(72,452,"RECENT ROUNDS",13,muted);
-    int shown=0;for(auto it=records_.rbegin();it!=records_.rend() && shown<3;++it,++shown) {
-        r.text(72+shown*385.0f,485,std::string(modeName(it->mode))+"   "+number(it->hits)+" / "+number(it->shots)+"   "+number(it->seconds)+"s",18,muted);
+    int shown=0;
+    for(auto it=records_.rbegin();it!=records_.rend() && shown<3;++it) {
+        if (tracking ? it->mode!=session_.mode() : isTracking(it->mode)) continue;
+        const std::string score=tracking?number(it->tracking.rate(it->seconds),1)+"% ON TARGET":
+            std::string(modeName(it->mode))+"   "+number(it->hits)+" / "+number(it->shots);
+        r.text(72+shown*385.0f,485,score+"   "+number(it->seconds)+"s",18,muted);
+        ++shown;
     }
     button(0,72,568,270,"A / R   Train again",selection_==0);button(1,366,568,240,"B   Main menu",selection_==1);
-    r.text(72,662,notice_.empty()?"Saved locally. Focus on clean hits before chasing speed.":notice_,15,muted);
+    r.text(72,662,notice_.empty()?"Saved locally.":notice_,15,muted);
 }
 void App::draw(bool capturePresentation) {
+    // Fullscreen follows physical desktop pixels, including monitor/DPI changes.
+    syncRenderResolution(config_);
     auto& r=*renderer_;r.begin();r.room();
-    for(const auto& t:session_.targets()) r.sphere(t.position,t.radius,session_.mode()==Mode::Gridshot?teal:Color{0.35f,0.83f,1});
+    Color targetColor=session_.mode()==Mode::Gridshot?teal:Color{0.35f,0.83f,1};
+    if (isTracking(session_.mode())) {
+        targetColor=screen_==Screen::Playing && session_.onTarget()?Color{0.6f,1,0.88f}:Color{0.19f,0.72f,0.61f};
+    }
+    for(const auto& t:session_.targets()) r.sphere(t.position,t.radius,targetColor);
     switch(screen_) {
     case Screen::Home:drawHome();break;
     case Screen::Settings:drawSettings();break;
@@ -507,7 +588,7 @@ void App::verifyInput() {
         auto in=input();update(in,dt);
     };
     const Config original=config_;
-    key(SDLK_DOWN);key(SDLK_RETURN);
+    key(SDLK_RIGHT);key(SDLK_RETURN);
     ensure(screen_==Screen::Countdown && session_.mode()==Mode::Sixshot,"menu selects Sixshot");
     Input fire{};fire.fire=true;update(fire,1);
     ensure(session_.stats().shots==0,"countdown blocks shooting");
@@ -549,7 +630,7 @@ void App::verifyInput() {
     mouse_={700,settingTop+4*settingStep+10};update(settingClick,0.016);
     ensure(selection_==4 && std::abs(config_.curveStrength-0.60f)<0.001f,"mouse strength row changes curve strength");
     key(SDLK_R);ensure(config_.curve==ResponseCurve::Linear && config_.curveStrength==0.5f,"restore defaults resets curve and strength");
-    selection_=0;key(SDLK_UP);ensure(selection_==12,"settings navigation includes the final Fullscreen row");
+    selection_=0;key(SDLK_UP);ensure(selection_==13,"settings navigation includes the final Crosshair row");
     key(SDLK_DOWN);ensure(selection_==0,"settings navigation wraps to first row");
     key(SDLK_ESCAPE);ensure(screen_==Screen::Home,"back exits settings");
     config_=original;saveSettings();session_.reset(Mode::Gridshot,config_);camera_={};selection_=0;focused_=true;setCapture();
@@ -597,6 +678,13 @@ void App::verifyInput() {
     SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_LEFT,true);pump();
     ensure(selection_==4 && std::abs(config_.curveStrength-0.95f)<0.001f,"gamepad D-pad adjusts strength");
     SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_LEFT,false);pump();
+    selection_=13;config_.crosshair=Crosshair::Original;
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,true);pump();
+    ensure(config_.crosshair==Crosshair::SmallCross,"gamepad D-pad selects small crosshair");
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,false);pump();
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_SOUTH,true);pump();
+    ensure(config_.crosshair==Crosshair::Dot && loadConfig(data_/"settings.ini").crosshair==Crosshair::Dot,"gamepad A selects and saves dot crosshair");
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_SOUTH,false);pump();
     config_.curve=ResponseCurve::Linear;screen_=Screen::Playing;camera_={};setCapture();
     SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHTX,18022);pump(0.1);
     ensure(std::abs(camera_.yaw-radians(18))<radians(0.1f),"virtual half-stick gives expected angular velocity");
@@ -642,6 +730,16 @@ void App::verifyInput() {
     pump(0.1);ensure(std::abs(angularVelocity_.x-360)<0.01f,"resume measures only current frame motion");
     Input restart{};restart.restart=true;update(restart,0.016);
     ensure(screen_==Screen::Countdown && angularVelocity_.x==0 && angularVelocity_.y==0,"restart excludes camera reset from measurement");
+    SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHTX,0);
+    SDL_SetJoystickVirtualAxis(virtualJoystick,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,-32768);
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_SOUTH,false);pump();
+    screen_=Screen::Home;selection_=0;setCapture();
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_DOWN,true);pump();
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_DPAD_DOWN,false);pump();
+    SDL_SetJoystickVirtualButton(virtualJoystick,SDL_GAMEPAD_BUTTON_SOUTH,true);pump();
+    ensure(screen_==Screen::Countdown && session_.mode()==Mode::GlideTrack,"gamepad selects Glide Track");
+    pump(3);pump(0.01);
+    ensure(session_.onTarget() && session_.stats().tracking.secondsOnTarget>0,"Glide Track scores without holding the trigger");
     SDL_CloseJoystick(virtualJoystick);ensure(SDL_DetachVirtualJoystick(virtualId),"detach virtual gamepad");pump();
     ensure(screen_==Screen::Paused,"controller removal pauses round");
     if(pad_) SDL_CloseGamepad(pad_);
@@ -674,6 +772,13 @@ void App::verifyDisplay() {
         }
         SDL_DestroySurface(surface);ensure(sizeMatches,"actual screenshot matches selected render resolution");
     };
+    auto desktopPixels=[&]() {
+        const auto* mode=SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));ensure(mode!=nullptr,"read desktop display mode");
+        const int width=static_cast<int>(std::lround(mode->w*mode->pixel_density)),height=static_cast<int>(std::lround(mode->h*mode->pixel_density));
+        int w=0,h=0;ensure(SDL_GetWindowSizeInPixels(window_,&w,&h),"read fullscreen window pixels");
+        ensure(w==width && h==height,"borderless window matches desktop physical pixels");
+        return std::pair{width,height};
+    };
     snapshot("16-display-1080p.bmp",1920,1080);
     key(SDLK_RIGHT);
     ensure(config_.resolutionWidth==2560 && config_.resolutionHeight==1440,"resolution row applies 1440p");
@@ -684,15 +789,31 @@ void App::verifyDisplay() {
     ensure((SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN) && SDL_GetWindowFullscreenMode(window_)==nullptr,"actual fullscreen uses desktop borderless mode");
     ensure(loadConfig(data_/"settings.ini").fullscreen,"hotkey persists fullscreen state");
     key(SDLK_RETURN,SDL_KMOD_LALT,true);ensure(config_.fullscreen,"repeated Alt+Enter is ignored");
-    snapshot("19-fullscreen-1440p.bmp",2560,1440);
-    key(SDLK_LEFT);ensure(config_.fullscreen && config_.resolutionWidth==1920,"resolution changes while remaining fullscreen");
-    snapshot("18-fullscreen-1080p.bmp",1920,1080);
-    key(SDLK_RIGHT);key(SDLK_RETURN,SDL_KMOD_RALT);
+    const auto [desktopWidth,desktopHeight]=desktopPixels();
+    snapshot("19-fullscreen-desktop-from-1440p.bmp",desktopWidth,desktopHeight);
+    key(SDLK_LEFT);key(SDLK_RIGHT);key(SDLK_RETURN);
+    mouse_={700,settingTop+11*settingStep+10};Input fullscreenClick{};fullscreenClick.click=true;update(fullscreenClick,0);
+    ensure(config_.fullscreen && config_.resolutionWidth==2560 && loadConfig(data_/"settings.ini").resolutionWidth==2560,"fullscreen resolution row ignores keyboard/confirm/mouse without changing window preference");
+    key(SDLK_RETURN,SDL_KMOD_RALT);
     ensure(!config_.fullscreen && !(SDL_GetWindowFlags(window_)&SDL_WINDOW_FULLSCREEN),"right Alt+Enter restores windowed mode");
     int w=0,h=0;SDL_GetWindowSize(window_,&w,&h);
     ensure(w==2560 && h==1440,"windowed restore uses the selected dimensions");
+    // Wrap in both directions, then verify 720p -> desktop -> 720p.
+    key(SDLK_RIGHT);ensure(config_.resolutionWidth==1280 && config_.resolutionHeight==720,"right wraps 1440p to 720p");
+    snapshot("33-display-720p.bmp",1280,720);
+    key(SDLK_LEFT);ensure(config_.resolutionWidth==2560,"left wraps 720p to 1440p");key(SDLK_RIGHT);
+    key(SDLK_RETURN,SDL_KMOD_LALT);ensure(config_.fullscreen && config_.resolutionWidth==1280,"720p preference survives fullscreen entry");
+    snapshot("34-fullscreen-desktop-from-720p.bmp",desktopWidth,desktopHeight);
+    const auto savedFullscreen=loadConfig(data_/"settings.ini");
+    ensure(savedFullscreen.fullscreen && savedFullscreen.resolutionWidth==1280 && savedFullscreen.resolutionHeight==720,"fullscreen saves 720p window preference rather than desktop size");
+    key(SDLK_RETURN,SDL_KMOD_RALT);SDL_GetWindowSize(window_,&w,&h);
+    ensure(!config_.fullscreen && w==1280 && h==720,"fullscreen restores 720p client dimensions");
+    snapshot("35-restored-720p.bmp",1280,720);
+    key(SDLK_RIGHT);ensure(config_.resolutionWidth==1920,"720p cycles to 1080p");
     key(SDLK_F11);ensure(config_.fullscreen,"F11 retains fullscreen compatibility");
+    snapshot("18-fullscreen-desktop-from-1080p.bmp",desktopWidth,desktopHeight);
     key(SDLK_F11);ensure(!config_.fullscreen,"F11 also restores windowed mode");
+    SDL_GetWindowSize(window_,&w,&h);ensure(w==1920 && h==1080,"F11 restores remembered 1080p window");
     selection_=12;key(SDLK_RETURN);ensure(config_.fullscreen,"fullscreen settings row enables fullscreen");
     key(SDLK_RETURN);ensure(!config_.fullscreen,"fullscreen settings row disables fullscreen");
     // The same scaled coordinates used for physical mouse events reach the row.
@@ -703,7 +824,7 @@ void App::verifyDisplay() {
     constexpr float scale=1000.0f/1280;
     mouse_=renderer_->canvasPoint(700*scale,(700-720*scale)/2+(settingTop+11*settingStep+10)*scale);
     Input clicked{};clicked.click=true;update(clicked,0);
-    ensure(selection_==11 && config_.resolutionWidth==1920,"mouse hit testing after resize adjusts resolution row");
+    ensure(selection_==11 && config_.resolutionWidth==2560,"mouse hit testing after resize adjusts resolution row");
     SDL_VirtualJoystickDesc desc;SDL_INIT_INTERFACE(&desc);desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
     desc.naxes=SDL_GAMEPAD_AXIS_COUNT;desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
     desc.axis_mask=(1u<<SDL_GAMEPAD_AXIS_COUNT)-1;desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;desc.name="Joystick display verification";
@@ -714,15 +835,122 @@ void App::verifyDisplay() {
         SDL_SetJoystickVirtualButton(joystick,button,true);SDL_UpdateJoysticks();auto down=input();update(down,0);
         SDL_SetJoystickVirtualButton(joystick,button,false);SDL_UpdateJoysticks();auto up=input();update(up,0);
     };
-    press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);ensure(config_.resolutionWidth==2560,"gamepad changes resolution");
+    press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);ensure(config_.resolutionWidth==1280,"gamepad selects 720p resolution");
     press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);ensure(selection_==12,"gamepad selects fullscreen row");
     press(SDL_GAMEPAD_BUTTON_SOUTH);ensure(config_.fullscreen,"gamepad enables fullscreen");
+    ensure(renderer_->renderWidth()==static_cast<Uint32>(desktopWidth) && renderer_->renderHeight()==static_cast<Uint32>(desktopHeight),"gamepad fullscreen renders at desktop pixels");
+    press(SDL_GAMEPAD_BUTTON_DPAD_UP);press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    ensure(config_.resolutionWidth==1280,"gamepad cannot reduce fullscreen resolution");
+    press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     press(SDL_GAMEPAD_BUTTON_SOUTH);ensure(!config_.fullscreen,"gamepad disables fullscreen");
+    SDL_GetWindowSize(window_,&w,&h);ensure(w==1280 && h==720,"gamepad restores 720p window");
     SDL_CloseJoystick(joystick);ensure(SDL_DetachVirtualJoystick(id),"detach display test controller");
     auto removed=input();update(removed,0);if(pad_) SDL_CloseGamepad(pad_);pad_=physical;scanPads();
     key(SDLK_R);ensure(!config_.fullscreen && config_.resolutionWidth==1920,"defaults restore 1080p windowed");
     config_=original;ensure(applyDisplay(config_),"restore initial display after checks");saveSettings();screen_=Screen::Home;selection_=0;setCapture();
-    SDL_Log("DISPLAY PASS: 1080p/1440p render sizes, fullscreen settings, Alt+Enter both sides/repeat/consume, F11, window restore, persistence, letterbox pixels, mouse coordinates, gamepad settings, defaults");
+    SDL_Log("DISPLAY PASS: 720p/1080p/1440p windows; native desktop fullscreen from all three; disabled fullscreen resolution; Alt+Enter both sides/repeat/consume; F11; remembered window restore/persistence; letterbox pixels; keyboard/mouse/gamepad; defaults");
+}
+void App::verifyAppearance() {
+    auto ensure=[](bool ok,const char* description) {if(!ok) throw std::runtime_error(std::string("Appearance check: ")+description);};
+    const Config original=config_;
+    screen_=Screen::Settings;selection_=13;config_.crosshair=Crosshair::Original;setCapture();
+    auto key=[&](SDL_Keycode code) {
+        SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.key=code;SDL_PushEvent(&event);
+        auto in=input();update(in,0);
+    };
+    key(SDLK_LEFT);ensure(config_.crosshair==Crosshair::Dot,"keyboard wraps crosshair backwards");
+    key(SDLK_RETURN);ensure(config_.crosshair==Crosshair::Original,"confirm cycles crosshair forwards");
+    mouse_={700,settingTop+13*settingStep+10};Input click{};click.click=true;update(click,0);
+    ensure(config_.crosshair==Crosshair::SmallCross && loadConfig(data_/"settings.ini").crosshair==Crosshair::SmallCross,"mouse selects and saves small crosshair");
+    key(SDLK_R);ensure(config_.crosshair==Crosshair::Original,"restore defaults returns original crosshair");
+    auto snapshot=[&](const std::string& name) {
+        screenshot_=data_/name;
+        if(SDL_GetWindowFlags(window_)&SDL_WINDOW_MINIMIZED) {SDL_RestoreWindow(window_);SDL_SyncWindow(window_);}
+        for(int i=0;i<10 && !screenshot_.empty();++i) {draw();if(!screenshot_.empty()) SDL_Delay(10);}
+        ensure(screenshot_.empty(),"GPU produced appearance screenshot");
+    };
+    int shot=21;
+    for(int width:{1920,2560}) {
+        Config next=config_;next.resolutionWidth=width;next.resolutionHeight=width==1920?1080:1440;next.fullscreen=false;next.duration=60;
+        changeDisplay(next);session_.reset(Mode::Gridshot,config_);session_.start();camera_={};hitFlash_=missFlash_=0;
+        const auto suffix=width==1920?"-1080p.bmp":"-1440p.bmp";
+        for(const auto style:{Crosshair::Original,Crosshair::SmallCross,Crosshair::Dot}) {
+            config_.crosshair=style;screen_=Screen::Playing;
+            const std::string name=number(shot++)+"-crosshair-"+number(static_cast<int>(style))+suffix;snapshot(name);
+            auto* surface=SDL_LoadBMP((data_/name).string().c_str());ensure(surface!=nullptr,"read crosshair screenshot");
+            ensure(surface->w==width && surface->h==next.resolutionHeight,"appearance screenshot uses selected resolution");
+            auto whiteAt=[&](int offset) {
+                Uint8 red=0,green=0,blue=0,alpha=0;
+                ensure(SDL_ReadSurfacePixel(surface,width/2+offset*width/1280,next.resolutionHeight/2,&red,&green,&blue,&alpha),"read crosshair pixel");
+                return red>210 && green>210 && blue>210;
+            };
+            ensure(whiteAt(0),"all crosshair styles mark the camera ray center");
+            ensure(whiteAt(4)==(style==Crosshair::SmallCross),"only the compact cross has a continuous short arm");
+            ensure(whiteAt(10)==(style==Crosshair::Original),"only original has separated long arms");
+            SDL_DestroySurface(surface);
+        }
+        screen_=Screen::Settings;selection_=13;snapshot(number(shot++)+"-appearance-settings"+suffix);
+        screen_=Screen::Countdown;countdown_=3;snapshot(number(shot++)+"-text-countdown"+suffix);
+        for(int i=0;i<12;++i) session_.shoot(session_.targets()[0].position);
+        session_.shoot({0,0,-1});session_.tick(60);
+        screen_=Screen::Results;snapshot(number(shot++)+"-text-results"+suffix);
+    }
+    config_=original;ensure(applyDisplay(config_),"restore display after appearance checks");saveSettings();
+    session_.reset(Mode::Gridshot,config_);camera_={};screen_=Screen::Home;selection_=0;setCapture();
+    SDL_Log("APPEARANCE PASS: crosshair keyboard/mouse/gamepad/persistence/defaults; three center/arm pixel masks; settings/countdown/results at 1080p and 1440p");
+}
+void App::verifyTracking() {
+    auto ensure=[](bool ok,const char* description) {if(!ok) throw std::runtime_error(std::string("Tracking check: ")+description);};
+    const Config original=config_;
+    config_.duration=15;
+    rawStick_={};
+    auto key=[&](SDL_Keycode code) {
+        SDL_Event event{};
+        event.type=SDL_EVENT_KEY_DOWN;
+        event.key.key=code;
+        ensure(SDL_PushEvent(&event),"queue key event");
+        auto controls=input();
+        rawStick_={};
+        controls.deltaX=controls.deltaY=0;
+        update(controls,0);
+    };
+    auto snapshot=[&](const char* filename) {
+        screenshot_=data_/filename;
+        if(SDL_GetWindowFlags(window_)&SDL_WINDOW_MINIMIZED) {SDL_RestoreWindow(window_);SDL_SyncWindow(window_);}
+        for(int i=0;i<10 && !screenshot_.empty();++i) {draw();if(!screenshot_.empty()) SDL_Delay(10);}
+        ensure(screenshot_.empty(),"capture GPU-rendered tracking frame");
+    };
+    key(SDLK_DOWN);key(SDLK_RETURN);
+    ensure(screen_==Screen::Countdown && session_.mode()==Mode::GlideTrack,"keyboard selects Glide Track");
+    Input neutral{};
+    update(neutral,3);
+    update(neutral,0.01);
+    ensure(screen_==Screen::Playing && session_.onTarget(),"tracking starts after countdown and detects overlap");
+    snapshot("36-glide-track.bmp");
+    key(SDLK_ESCAPE);
+    const double pausedAt=session_.stats().elapsed;
+    update(neutral,3);
+    ensure(screen_==Screen::Paused && session_.stats().elapsed==pausedAt,"pause stops tracking clock");
+    key(SDLK_ESCAPE);
+    key(SDLK_R);
+    ensure(screen_==Screen::Countdown && session_.stats().tracking.secondsOnTarget==0,"restart clears tracking score");
+
+    screen_=Screen::Home;selection_=0;setCapture();
+    mouse_={800,410};
+    Input click{};click.click=true;
+    update(click,0);
+    ensure(screen_==Screen::Countdown && session_.mode()==Mode::StrafeRecover,"mouse selects Strafe Recover");
+    update(neutral,3);
+    update(neutral,0.01);
+    snapshot("37-strafe-recover.bmp");
+    update(neutral,15);
+    ensure(screen_==Screen::Results && session_.stats().tracking.turnSeconds>0,"Strafe Recover displays completed results with turn data");
+    const auto saved=loadRecords(data_/"history.csv");
+    ensure(!saved.empty() && saved.back().mode==Mode::StrafeRecover && saved.back().seconds==15 &&
+        saved.back().tracking.secondsOnTarget>0,"tracking results persist with fractional score");
+    snapshot("38-tracking-results.bmp");
+    config_=original;session_.reset(Mode::Gridshot,config_);camera_={};screen_=Screen::Home;selection_=0;setCapture();
+    SDL_Log("TRACKING PASS: keyboard/mouse/gamepad selection, trigger-free score, pause, restart, GPU HUD and results, local history");
 }
 void App::smokeStep() {
     if(frame_==3) screenshot_=data_/"01-home.bmp";
@@ -765,8 +993,8 @@ int App::profile() {
     csv<<"vsync_requested,present_mode,frames_in_flight,wait_before_input,frame,frame_ms,pre_input_wait_ms,input_ms,input_to_submit_ms,acquire_after_input_ms,encode_ms,submit_ms\n";
     const auto display=SDL_GetDisplayForWindow(window_);
     const auto* mode=SDL_GetCurrentDisplayMode(display);
-    SDL_Log("PROFILE ENV: SDL=%d; render=%dx%d; fullscreen=%d; displayHz=%.3f; warmup=60; samples=240; Sixshot fixed seed; CPU timings only",
-        SDL_GetVersion(),config_.resolutionWidth,config_.resolutionHeight,config_.fullscreen,mode?mode->refresh_rate:0);
+    SDL_Log("PROFILE ENV: SDL=%d; render=%ux%u; fullscreen=%d; displayHz=%.3f; warmup=60; samples=240; Sixshot fixed seed; CPU timings only",
+        SDL_GetVersion(),renderer_->renderWidth(),renderer_->renderHeight(),config_.fullscreen,mode?mode->refresh_rate:0);
     auto elapsed=[](Uint64 a,Uint64 b) {return 1000.0*(b-a)/SDL_GetPerformanceFrequency();};
     auto percentile=[](std::vector<double> values,double q) {std::sort(values.begin(),values.end());return values[static_cast<size_t>((values.size()-1)*q)];};
     struct Schedule {Uint32 depth;bool early;};
