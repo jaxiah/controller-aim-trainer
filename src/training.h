@@ -29,8 +29,7 @@ const char *curveName(ResponseCurve curve);
 // Maps effective radius [0,1] to speed ratio [0,1], without time-dependent
 // state.
 float curveValue(float magnitude, ResponseCurve curve, float strength);
-Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve,
-                   float strength);
+Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve, float strength);
 // Per-frame mean signed yaw/pitch rates, in degrees per second.
 Vec2 angularVelocity(Vec2 appliedDegrees, double seconds);
 class TriggerLatch {
@@ -55,14 +54,12 @@ struct Camera {
   // Both rotation paths return actual applied yaw/pitch displacement in
   // degrees. Measure yaw before wrapping, and pitch after applying its limits.
   Vec2 rotateDegrees(Vec2 degrees);
-  Vec2 turn(Vec2 input, float horizontalSpeed, float verticalSpeed,
-            float seconds, bool invertY = false);
+  Vec2 turn(Vec2 input, float horizontalSpeed, float verticalSpeed, float seconds, bool invertY = false);
 };
 enum class Crosshair { Original, SmallCross, Dot, Count };
 const char *crosshairName(Crosshair style);
 struct Config {
-  float horizontalSpeed = 360, verticalSpeed = 240, deadzone = 0.10f, fov = 100,
-        targetScale = 1, volume = 0.35f;
+  float horizontalSpeed = 360, verticalSpeed = 240, deadzone = 0.10f, fov = 100, targetScale = 1, volume = 0.35f;
   int duration = 60;
   bool invertY = false, vsync = true;
   ResponseCurve curve = ResponseCurve::Linear;
@@ -76,9 +73,7 @@ Config loadConfig(const std::filesystem::path &path);
 bool saveConfig(const std::filesystem::path &path, const Config &config);
 enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover };
 const char *modeName(Mode mode);
-constexpr bool isTracking(Mode mode) {
-  return mode == Mode::GlideTrack || mode == Mode::StrafeRecover;
-}
+constexpr bool isTracking(Mode mode) { return mode == Mode::GlideTrack || mode == Mode::StrafeRecover; }
 enum class Phase { Ready, Running, Paused, Finished };
 struct Target {
   Vec3 position;
@@ -87,14 +82,9 @@ struct Target {
 };
 bool rayHitsSphere(Vec3 origin, Vec3 direction, Vec3 center, float radius);
 struct TrackingStats {
-  double secondsOnTarget{}, longestStreak{}, turnSeconds{},
-      turnSecondsOnTarget{};
-  double rate(double elapsed) const {
-    return elapsed > 0 ? 100 * secondsOnTarget / elapsed : 0;
-  }
-  double turnRate() const {
-    return turnSeconds > 0 ? 100 * turnSecondsOnTarget / turnSeconds : 0;
-  }
+  double secondsOnTarget{}, longestStreak{}, turnSeconds{}, turnSecondsOnTarget{};
+  double rate(double elapsed) const { return elapsed > 0 ? 100 * secondsOnTarget / elapsed : 0; }
+  double turnRate() const { return turnSeconds > 0 ? 100 * turnSecondsOnTarget / turnSeconds : 0; }
 };
 struct Stats {
   int shots{}, hits{};
@@ -124,8 +114,7 @@ class Session {
   Target spawn(int previous = -1);
   void nextTrackingLeg(double start, double yaw, int direction);
   Vec3 trackingPosition(double time) const;
-  void advanceTracking(double end, double frameSeconds, Vec3 aimBefore,
-                       Vec3 aimAfter);
+  void advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter);
   struct TrackingLeg {
     double start{}, from{}, to{}, duration{}, ramp{};
     int direction{1};

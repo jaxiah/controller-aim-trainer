@@ -10,8 +10,7 @@ namespace joy {
 struct Color {
   float r, g, b, a = 1;
 };
-inline constexpr Color white{0.91f, 0.94f, 0.95f}, muted{0.48f, 0.58f, 0.64f},
-    teal{0.20f, 0.91f, 0.76f}, orange{1.0f, 0.66f, 0.33f};
+inline constexpr Color white{0.91f, 0.94f, 0.95f}, muted{0.48f, 0.58f, 0.64f}, teal{0.20f, 0.91f, 0.76f}, orange{1.0f, 0.66f, 0.33f};
 inline constexpr int fontAtlasSize = 2048;
 inline constexpr float whiteUV = (fontAtlasSize - 0.5f) / fontAtlasSize;
 struct Vertex {
@@ -46,15 +45,11 @@ class Renderer {
   void line(float x1, float y1, float x2, float y2, float width, Color color);
   void ring(float x, float y, float radius, float width, Color color);
   void disc(float x, float y, float radius, Color color);
-  void text(float x, float y, std::string_view label, float size,
-            Color color = white);
+  void text(float x, float y, std::string_view label, float size, Color color = white);
   float textWidth(std::string_view label, float size) const;
-  void centered(float x, float y, std::string_view label, float size,
-                Color color = white);
+  void centered(float x, float y, std::string_view label, float size, Color color = white);
   Vec2 canvasPoint(float x, float y) const;
-  bool render(const Camera &camera, float horizontalFov,
-              const std::filesystem::path &screenshot = {},
-              bool capturePresentation = false);
+  bool render(const Camera &camera, float horizontalFov, const std::filesystem::path &screenshot = {}, bool capturePresentation = false);
   const char *driver() const { return SDL_GetGPUDeviceDriver(device_); }
 
  private:
@@ -68,11 +63,9 @@ class Renderer {
   };
   const Font &fontFor(float logicalSize) const;
   void worldQuad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color);
-  void uiQuad(float x, float y, float w, float h, Color color, float u0,
-              float v0, float u1, float v1);
+  void uiQuad(float x, float y, float w, float h, Color color, float u0, float v0, float u1, float v1);
   void resize(Uint32 width, Uint32 height);
-  SDL_GPUShader *shader(const char *file, SDL_GPUShaderStage stage,
-                        Uint32 uniforms, Uint32 samplers = 0);
+  SDL_GPUShader *shader(const char *file, SDL_GPUShaderStage stage, Uint32 uniforms, Uint32 samplers = 0);
   void font();
   SDL_Window *window_{};
   SDL_GPUDevice *device_{};

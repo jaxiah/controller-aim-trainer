@@ -29,10 +29,8 @@ const char *curveName(ResponseCurve curve) {
   }
 }
 float curveValue(float magnitude, ResponseCurve curve, float strength) {
-  const float x =
-      std::isfinite(magnitude) ? std::clamp(magnitude, 0.0f, 1.0f) : 0;
-  const float s =
-      std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.0f) : 0.5f;
+  const float x = std::isfinite(magnitude) ? std::clamp(magnitude, 0.0f, 1.0f) : 0;
+  const float s = std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.0f) : 0.5f;
   if (x == 0 || x == 1 || s == 0) return x;
   const float p = 1 + 3 * s;
   switch (curve) {
@@ -41,9 +39,7 @@ float curveValue(float magnitude, ResponseCurve curve, float strength) {
       // Circle angle grows from 0 to pi/2. t=tan(angle/2) avoids constructing
       // enormous circle centers near zero strength. Rationalized roots also
       // retain tiny slow-start outputs without subtracting nearly equal terms.
-      const double t = std::tan(static_cast<double>(s) *
-                                0.78539816339744830962),
-                   u = 1 - t, xd = x;
+      const double t = std::tan(static_cast<double>(s) * 0.78539816339744830962), u = 1 - t, xd = x;
       if (curve == ResponseCurve::SlowStart) {
         const double a = xd * (u + t * xd);
         const double root = std::sqrt(u * u + 4 * t * (1 - xd) * (1 + t * xd));
@@ -64,8 +60,7 @@ float curveValue(float magnitude, ResponseCurve curve, float strength) {
       return x;
   }
 }
-Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve,
-                   float strength) {
+Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve, float strength) {
   const auto linear = linearStick(raw, deadzone);
   if (curve == ResponseCurve::Linear) return linear;
   const float magnitude = std::hypot(linear.x, linear.y);
@@ -73,44 +68,28 @@ Vec2 responseStick(Vec2 raw, float deadzone, ResponseCurve curve,
   const float scale = curveValue(magnitude, curve, strength) / magnitude;
   return {linear.x * scale, linear.y * scale};
 }
-Vec3 Camera::forward() const {
-  return {std::sin(yaw) * std::cos(pitch), std::sin(pitch),
-          std::cos(yaw) * std::cos(pitch)};
-}
+Vec3 Camera::forward() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)}; }
 Vec3 Camera::right() const { return {std::cos(yaw), 0, -std::sin(yaw)}; }
-Vec3 Camera::up() const {
-  return {-std::sin(yaw) * std::sin(pitch), std::cos(pitch),
-          -std::cos(yaw) * std::sin(pitch)};
-}
+Vec3 Camera::up() const { return {-std::sin(yaw) * std::sin(pitch), std::cos(pitch), -std::cos(yaw) * std::sin(pitch)}; }
 Vec2 angularVelocity(Vec2 appliedDegrees, double seconds) {
-  if (!std::isfinite(seconds) || seconds <= 0 ||
-      !std::isfinite(appliedDegrees.x) || !std::isfinite(appliedDegrees.y))
-    return {};
-  return {static_cast<float>(appliedDegrees.x / seconds),
-          static_cast<float>(appliedDegrees.y / seconds)};
+  if (!std::isfinite(seconds) || seconds <= 0 || !std::isfinite(appliedDegrees.x) || !std::isfinite(appliedDegrees.y)) return {};
+  return {static_cast<float>(appliedDegrees.x / seconds), static_cast<float>(appliedDegrees.y / seconds)};
 }
 Vec2 Camera::rotateDegrees(Vec2 degrees) {
   if (!std::isfinite(degrees.x) || !std::isfinite(degrees.y)) return {};
   const float unwrappedYaw = yaw + radians(degrees.x);
-  const float nextPitch =
-      std::clamp(pitch + radians(degrees.y), radians(-85), radians(85));
-  const Vec2 applied = {(unwrappedYaw - yaw) / radians(1),
-                        (nextPitch - pitch) / radians(1)};
+  const float nextPitch = std::clamp(pitch + radians(degrees.y), radians(-85), radians(85));
+  const Vec2 applied = {(unwrappedYaw - yaw) / radians(1), (nextPitch - pitch) / radians(1)};
   yaw = std::remainder(unwrappedYaw, 2 * pi);
   pitch = nextPitch;
   return applied;
 }
-Vec2 Camera::turn(Vec2 input, float horizontal, float vertical, float seconds,
-                  bool invertY) {
+Vec2 Camera::turn(Vec2 input, float horizontal, float vertical, float seconds, bool invertY) {
   if (!std::isfinite(seconds) || seconds <= 0) return {};
-  return rotateDegrees(
-      {input.x * horizontal * seconds,
-       input.y * vertical * seconds * (invertY ? 1.0f : -1.0f)});
+  return rotateDegrees({input.x * horizontal * seconds, input.y * vertical * seconds * (invertY ? 1.0f : -1.0f)});
 }
 void Config::sanitize() {
-  auto bound = [](float &value, float fallback, float low, float high) {
-    value = std::isfinite(value) ? std::clamp(value, low, high) : fallback;
-  };
+  auto bound = [](float &value, float fallback, float low, float high) { value = std::isfinite(value) ? std::clamp(value, low, high) : fallback; };
   bound(horizontalSpeed, 360, 30, 900);
   bound(verticalSpeed, 240, 30, 900);
   bound(deadzone, 0.1f, 0, 0.4f);
@@ -118,13 +97,10 @@ void Config::sanitize() {
   bound(targetScale, 1, 0.5f, 1.5f);
   bound(volume, 0.35f, 0, 1);
   duration = std::clamp(duration, 15, 300);
-  if (static_cast<int>(curve) < 0 || curve >= ResponseCurve::Count)
-    curve = ResponseCurve::Linear;
+  if (static_cast<int>(curve) < 0 || curve >= ResponseCurve::Count) curve = ResponseCurve::Linear;
   bound(curveStrength, 0.5f, 0, 1);
-  if (static_cast<int>(crosshair) < 0 || crosshair >= Crosshair::Count)
-    crosshair = Crosshair::Original;
-  if (!((resolutionWidth == 1280 && resolutionHeight == 720) ||
-        (resolutionWidth == 1920 && resolutionHeight == 1080) ||
+  if (static_cast<int>(crosshair) < 0 || crosshair >= Crosshair::Count) crosshair = Crosshair::Original;
+  if (!((resolutionWidth == 1280 && resolutionHeight == 720) || (resolutionWidth == 1920 && resolutionHeight == 1080) ||
         (resolutionWidth == 2560 && resolutionHeight == 1440))) {
     resolutionWidth = 1920;
     resolutionHeight = 1080;
@@ -183,16 +159,10 @@ bool saveConfig(const std::filesystem::path &path, const Config &config) {
   Config c = config;
   c.sanitize();
   std::ofstream f(path);
-  f << std::setprecision(8) << "horizontal_speed=" << c.horizontalSpeed
-    << "\nvertical_speed=" << c.verticalSpeed << "\ndeadzone=" << c.deadzone
-    << "\nhorizontal_fov=" << c.fov << "\ntarget_scale=" << c.targetScale
-    << "\nvolume=" << c.volume << "\nduration=" << c.duration
-    << "\ninvert_y=" << c.invertY << "\nvsync=" << c.vsync
-    << "\nresponse_curve=" << static_cast<int>(c.curve)
-    << "\ncurve_strength=" << c.curveStrength
-    << "\nresolution_width=" << c.resolutionWidth
-    << "\nresolution_height=" << c.resolutionHeight
-    << "\nfullscreen=" << c.fullscreen
+  f << std::setprecision(8) << "horizontal_speed=" << c.horizontalSpeed << "\nvertical_speed=" << c.verticalSpeed << "\ndeadzone=" << c.deadzone
+    << "\nhorizontal_fov=" << c.fov << "\ntarget_scale=" << c.targetScale << "\nvolume=" << c.volume << "\nduration=" << c.duration
+    << "\ninvert_y=" << c.invertY << "\nvsync=" << c.vsync << "\nresponse_curve=" << static_cast<int>(c.curve) << "\ncurve_strength=" << c.curveStrength
+    << "\nresolution_width=" << c.resolutionWidth << "\nresolution_height=" << c.resolutionHeight << "\nfullscreen=" << c.fullscreen
     << "\ncrosshair=" << static_cast<int>(c.crosshair) << '\n';
   return bool(f);
 }
@@ -243,24 +213,18 @@ void Session::reset(Mode mode, const Config &config) {
     pitchPeriod_ = std::uniform_real_distribution<double>(5, 8)(random_);
     nextTrackingLeg(0, 0, std::bernoulli_distribution{}(random_) ? 1 : -1);
     const float halfAngle = mode_ == Mode::GlideTrack ? 1.5f : 2.5f;
-    targets_.push_back(
-        {trackingPosition(0), 10 * std::sin(radians(halfAngle)) * scale_, -1});
+    targets_.push_back({trackingPosition(0), 10 * std::sin(radians(halfAngle)) * scale_, -1});
     return;
   }
-  for (int i = 0; i < (mode == Mode::Gridshot ? 3 : 6); ++i)
-    targets_.push_back(spawn());
+  for (int i = 0; i < (mode == Mode::Gridshot ? 3 : 6); ++i) targets_.push_back(spawn());
 }
 void Session::nextTrackingLeg(double start, double yaw, int direction) {
-  const auto sample = [this](double low, double high) {
-    return std::uniform_real_distribution<double>(low, high)(random_);
-  };
+  const auto sample = [this](double low, double high) { return std::uniform_real_distribution<double>(low, high)(random_); };
   if (mode_ == Mode::GlideTrack) {
     constexpr double ramp = 0.42;
     const double destination = direction * sample(21, 30);
     const double speed = sample(15, 45);
-    leg_ = {start,       yaw,
-            destination, std::abs(destination - yaw) / speed + ramp,
-            ramp,        direction};
+    leg_ = {start, yaw, destination, std::abs(destination - yaw) / speed + ramp, ramp, direction};
     return;
   }
 
@@ -268,17 +232,13 @@ void Session::nextTrackingLeg(double start, double yaw, int direction) {
   // legs can use the full span. Plan the ramp before reaching the bound.
   constexpr double bound = 28, ramp = 0.06, shortest = 0.6;
   const double travelRoom = bound - direction * yaw;
-  const double speed =
-      sample(50, std::min(80.0, travelRoom / (shortest - ramp)));
+  const double speed = sample(50, std::min(80.0, travelRoom / (shortest - ramp)));
   const double minDuration = std::max(shortest, std::abs(yaw) / speed + ramp);
   const double maxDuration = travelRoom / speed + ramp;
   const bool shortLeg = std::bernoulli_distribution(0.75)(random_);
-  const double durationLimit =
-      shortLeg ? std::min(0.95, maxDuration) : maxDuration;
-  const double duration =
-      sample(minDuration, std::max(minDuration, durationLimit));
-  leg_ = {start,    yaw,  yaw + direction * speed * (duration - ramp),
-          duration, ramp, direction};
+  const double durationLimit = shortLeg ? std::min(0.95, maxDuration) : maxDuration;
+  const double duration = sample(minDuration, std::max(minDuration, durationLimit));
+  leg_ = {start, yaw, yaw + direction * speed * (duration - ramp), duration, ramp, direction};
 }
 Vec3 Session::trackingPosition(double time) const {
   const double t = std::clamp(time - leg_.start, 0.0, leg_.duration);
@@ -288,15 +248,9 @@ Vec3 Session::trackingPosition(double time) const {
     travel = t * t / (2 * leg_.ramp);
   else if (tail < leg_.ramp)
     travel = leg_.duration - leg_.ramp - tail * tail / (2 * leg_.ramp);
-  const double yaw =
-      std::lerp(leg_.from, leg_.to, travel / (leg_.duration - leg_.ramp));
-  const double pitch = mode_ == Mode::GlideTrack
-                           ? 8 * std::sin(2 * pi * time / pitchPeriod_)
-                           : 0;
-  return Camera{radians(static_cast<float>(yaw)),
-                radians(static_cast<float>(pitch))}
-             .forward() *
-         10;
+  const double yaw = std::lerp(leg_.from, leg_.to, travel / (leg_.duration - leg_.ramp));
+  const double pitch = mode_ == Mode::GlideTrack ? 8 * std::sin(2 * pi * time / pitchPeriod_) : 0;
+  return Camera{radians(static_cast<float>(yaw)), radians(static_cast<float>(pitch))}.forward() * 10;
 }
 Target Session::spawn(int previous) {
   const int cols = mode_ == Mode::Gridshot ? 5 : 9, rows = 5;
@@ -308,34 +262,25 @@ Target Session::spawn(int previous) {
       if (t.cell == cell) occupied = true;
     if (!occupied) free.push_back(cell);
   }
-  const int cell = free[std::uniform_int_distribution<int>(
-      0, static_cast<int>(free.size()) - 1)(random_)];
-  const float stepX = mode_ == Mode::Gridshot ? 1.8f : 1.0f,
-              stepY = mode_ == Mode::Gridshot ? 1.55f : 1.15f;
-  return {{(cell % cols - (cols - 1) * 0.5f) * stepX,
-           (cell / cols - (rows - 1) * 0.5f) * stepY, 12},
-          (mode_ == Mode::Gridshot ? 0.48f : 0.17f) * scale_,
-          cell};
+  const int cell = free[std::uniform_int_distribution<int>(0, static_cast<int>(free.size()) - 1)(random_)];
+  const float stepX = mode_ == Mode::Gridshot ? 1.8f : 1.0f, stepY = mode_ == Mode::Gridshot ? 1.55f : 1.15f;
+  return {{(cell % cols - (cols - 1) * 0.5f) * stepX, (cell / cols - (rows - 1) * 0.5f) * stepY, 12}, (mode_ == Mode::Gridshot ? 0.48f : 0.17f) * scale_, cell};
 }
 void Session::start() {
   if (phase_ == Phase::Ready) phase_ = Phase::Running;
 }
-void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore,
-                              Vec3 aimAfter) {
+void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter) {
   constexpr double sampleInterval = 1.0 / 240;
   auto &tracking = stats_.tracking;
   auto &target = targets_.front();
   double time = stats_.elapsed;
   while (time < end) {
-    if (time >= leg_.end())
-      nextTrackingLeg(leg_.end(), leg_.to, -leg_.direction);
+    if (time >= leg_.end()) nextTrackingLeg(leg_.end(), leg_.to, -leg_.direction);
     const double next = std::min({time + sampleInterval, leg_.end(), end});
     const double middle = (time + next) * 0.5;
-    const float fraction =
-        static_cast<float>((middle - stats_.elapsed) / frameSeconds);
+    const float fraction = static_cast<float>((middle - stats_.elapsed) / frameSeconds);
     const Vec3 aim = aimBefore + (aimAfter - aimBefore) * fraction;
-    const bool hit =
-        rayHitsSphere({}, aim, trackingPosition(middle), target.radius);
+    const bool hit = rayHitsSphere({}, aim, trackingPosition(middle), target.radius);
     const double step = next - time;
     if (hit) {
       tracking.secondsOnTarget += step;
@@ -345,8 +290,7 @@ void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore,
       streak_ = 0;
     }
     if (mode_ == Mode::StrafeRecover && leg_.start > 0) {
-      const double turnStep =
-          std::max(0.0, std::min(next, leg_.start + 0.5) - time);
+      const double turnStep = std::max(0.0, std::min(next, leg_.start + 0.5) - time);
       tracking.turnSeconds += turnStep;
       if (hit) tracking.turnSecondsOnTarget += turnStep;
     }
@@ -356,8 +300,7 @@ void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore,
   onTarget_ = rayHitsSphere({}, aimAfter, target.position, target.radius);
 }
 void Session::tick(double seconds, Vec3 aimBefore, Vec3 aimAfter) {
-  if (phase_ != Phase::Running || !std::isfinite(seconds) || seconds <= 0)
-    return;
+  if (phase_ != Phase::Running || !std::isfinite(seconds) || seconds <= 0) return;
   const double end = std::min(duration_, stats_.elapsed + seconds);
   if (isTracking(mode_)) advanceTracking(end, seconds, aimBefore, aimAfter);
   stats_.elapsed = end;
@@ -385,14 +328,11 @@ bool appendRecord(const std::filesystem::path &path, const Record &r) {
   std::ofstream f(path, std::ios::app);
   if (isTracking(r.mode)) {
     const auto &t = r.tracking;
-    f << (r.mode == Mode::GlideTrack ? "GLIDE_TRACK" : "STRAFE_RECOVER") << ','
-      << std::setprecision(12) << r.seconds << ',' << t.secondsOnTarget << ','
-      << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget
-      << '\n';
+    f << (r.mode == Mode::GlideTrack ? "GLIDE_TRACK" : "STRAFE_RECOVER") << ',' << std::setprecision(12) << r.seconds << ',' << t.secondsOnTarget << ','
+      << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget << '\n';
     return bool(f);
   }
-  f << modeName(r.mode) << ',' << r.hits << ',' << r.shots << ','
-    << std::setprecision(12) << r.seconds << '\n';
+  f << modeName(r.mode) << ',' << r.hits << ',' << r.shots << ',' << std::setprecision(12) << r.seconds << '\n';
   return bool(f);
 }
 std::vector<Record> loadRecords(const std::filesystem::path &path) {
@@ -407,27 +347,17 @@ std::vector<Record> loadRecords(const std::filesystem::path &path) {
     if (!(s >> mode)) continue;
     if (mode == "GLIDE_TRACK" || mode == "STRAFE_RECOVER") {
       auto &t = r.tracking;
-      if (!(s >> r.seconds >> t.secondsOnTarget >> t.longestStreak >>
-            t.turnSeconds >> t.turnSecondsOnTarget))
-        continue;
-      const auto valid = [](double value, double maximum) {
-        return std::isfinite(value) && value >= 0 && value <= maximum;
-      };
-      if (!std::isfinite(r.seconds) || r.seconds <= 0 ||
-          !valid(t.secondsOnTarget, r.seconds) ||
-          !valid(t.longestStreak, t.secondsOnTarget) ||
-          !valid(t.turnSeconds, r.seconds) ||
-          !valid(t.turnSecondsOnTarget,
-                 std::min(t.turnSeconds, t.secondsOnTarget)))
+      if (!(s >> r.seconds >> t.secondsOnTarget >> t.longestStreak >> t.turnSeconds >> t.turnSecondsOnTarget)) continue;
+      const auto valid = [](double value, double maximum) { return std::isfinite(value) && value >= 0 && value <= maximum; };
+      if (!std::isfinite(r.seconds) || r.seconds <= 0 || !valid(t.secondsOnTarget, r.seconds) || !valid(t.longestStreak, t.secondsOnTarget) ||
+          !valid(t.turnSeconds, r.seconds) || !valid(t.turnSecondsOnTarget, std::min(t.turnSeconds, t.secondsOnTarget)))
         continue;
       r.mode = mode == "GLIDE_TRACK" ? Mode::GlideTrack : Mode::StrafeRecover;
       result.push_back(r);
       continue;
     }
     if (!(s >> r.hits >> r.shots >> r.seconds)) continue;
-    if ((mode != "GRIDSHOT" && mode != "SIXSHOT") || r.hits < 0 ||
-        r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0)
-      continue;
+    if ((mode != "GRIDSHOT" && mode != "SIXSHOT") || r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
     r.mode = mode == "GRIDSHOT" ? Mode::Gridshot : Mode::Sixshot;
     result.push_back(r);
   }

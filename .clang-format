@@ -3,5 +3,5 @@ BasedOnStyle: Google
 DerivePointerAlignment: false
 PointerAlignment: Right
 IndentWidth: 2
-ColumnLimit: 80
+ColumnLimit: 160
 ---
