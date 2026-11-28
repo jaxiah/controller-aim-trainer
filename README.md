@@ -34,7 +34,9 @@ Targets respawn on hit in Gridshot and Sixshot. In the tracking drills, just kee
 
 ## Build and play
 
-On **Windows x64**, install the MSVC C++ tools and Windows SDK, CMake 3.24 or newer, Ninja, and a Vulkan SDK that includes SDL3 and `glslc`. Then run this from the project folder in PowerShell.
+For a prebuilt copy, open a successful [Windows CI run](https://github.com/jaxiah/controller-aim-trainer/actions/workflows/windows-ci.yml), download **controller-aim-trainer-windows-x64** from its artifacts, and unzip it. Open `joystick.exe` on Windows x64 with a Vulkan-capable graphics driver. Install the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if Windows reports a missing MSVC runtime DLL.
+
+To build from source on **Windows x64**, install the MSVC C++ tools and Windows SDK, CMake 3.24 or newer, Ninja, and the Vulkan SDK with the **SDL libraries and headers** component. Then run this from the project folder in PowerShell.
 
 ```powershell
 ./scripts/build.ps1
@@ -61,5 +63,7 @@ Built with C++20, SDL3, and the SDL GPU Vulkan backend. The [training core](src/
 - `./scripts/build.ps1 -Verify` builds and runs the core tests.
 - `./scripts/build.ps1 -Smoke` also checks real Vulkan rendering and virtual controller input. Logs and screenshots go to `build/qa`.
 - Run `./build/bin/joystick.exe --profile --data-dir ./build/qa-latency-local` to compare frame scheduling and CPU time from input sampling to GPU submission.
+
+[Windows CI](.github/workflows/windows-ci.yml) runs `-Verify` when you push to `master` or open a pull request targeting it. Run `-Smoke` locally when changing rendering or controller input.
 
 See the design notes for [tracking and scoring](docs/tasks/tracking/spec.md), [response curves](docs/tasks/response-curves/spec.md), [camera speed](docs/tasks/angular-velocity/spec.md), and [input latency](docs/tasks/input-latency/spec.md).

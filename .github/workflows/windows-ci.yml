@@ -1,0 +1,81 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (MSVC x64)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Vulkan SDK with SDL3
+        id: sdk
+        run: |
+          $version = '1.4.363.1'
+          $expectedHash = 'c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a'
+          $sdkRoot = Join-Path $env:RUNNER_TEMP "VulkanSDK/$version"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk-$version.exe"
+          $url = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri $url -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expectedHash) {
+              throw "Vulkan SDK $version installer SHA-256 mismatch"
+          }
+
+          # LunarG's component name includes both SDL2 and SDL3.
+          $arguments = @(
+              '--root', ('"' + $sdkRoot + '"'), '--accept-licenses', '--default-answer',
+              '--confirm-command', 'install', 'com.lunarg.vulkan.core', 'com.lunarg.vulkan.sdl2'
+          )
+          $install = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Vulkan SDK install failed with exit code $($install.ExitCode)" }
+          foreach ($file in @('cmake/SDL3Config.cmake', 'Bin/SDL3.dll', 'Bin/glslc.exe')) {
+              if (!(Test-Path -LiteralPath (Join-Path $sdkRoot $file) -PathType Leaf)) {
+                  throw "Vulkan SDK $version is missing $file"
+              }
+          }
+          "root=$sdkRoot" >> $env:GITHUB_OUTPUT
+
+      - name: Build Release and run core tests
+        env:
+          VULKAN_SDK: ${{ steps.sdk.outputs.root }}
+        run: ./scripts/build.ps1 -Verify -SdkRoot $env:VULKAN_SDK
+
+      - name: Prepare the Windows bundle
+        run: |
+          $files = @('joystick.exe', 'SDL3.dll', 'shaders/color.frag.spv',
+                     'shaders/world.vert.spv', 'shaders/ui.frag.spv', 'shaders/ui.vert.spv')
+          foreach ($file in $files) {
+              if (!(Test-Path -LiteralPath (Join-Path 'build/bin' $file) -PathType Leaf)) {
+                  throw "Build output is missing $file"
+              }
+          }
+          Copy-Item -LiteralPath LICENSE -Destination build/bin/LICENSE.txt
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: controller-aim-trainer-windows-x64
+          path: build/bin/
+          retention-days: 7
+          if-no-files-found: error
