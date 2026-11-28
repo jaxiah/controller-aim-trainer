@@ -34,8 +34,10 @@ std::string speedNumber(float value) {
 float axis(Sint16 value) { return value < 0 ? value / 32768.0f : value / 32767.0f; }
 std::filesystem::path utf8Path(const char *value) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(value))); }
 enum class Screen { Home, Settings, Countdown, Playing, Paused, Results };
-constexpr int settingCount = 14;
-constexpr float settingTop = 160, settingStep = 29, settingHeight = 26;
+constexpr int mouseCpiSetting = 14, mouseSensitivitySetting = 15, settingCount = mouseSensitivitySetting + 1;
+constexpr float settingTop = 152, settingStep = 25, settingHeight = 23;
+constexpr float mouseHeadingY = settingTop + mouseCpiSetting * settingStep + 3;
+constexpr float settingRowY(int index) { return settingTop + index * settingStep + (index >= mouseCpiSetting ? 23 : 0); }
 constexpr std::array homeModes = {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover};
 constexpr int homeSettings = static_cast<int>(homeModes.size()), homeQuit = homeSettings + 1;
 struct ModeCard {
@@ -44,7 +46,7 @@ struct ModeCard {
 constexpr float cardHeight = 136;
 constexpr ModeCard modeCard(int index) { return {index % 2 == 0 ? 72.0f : 650.0f, index < 2 ? 208.0f : 364.0f, index % 2 == 0 ? 550.0f : 558.0f}; }
 struct Input {
-  bool up{}, down{}, left{}, right{}, confirm{}, back{}, restart{}, fire{}, click{};
+  bool up{}, down{}, left{}, right{}, confirm{}, back{}, restart{}, fire{}, click{}, fineAdjust{};
   float mouseX{}, mouseY{}, deltaX{}, deltaY{};
 };
 class App {
@@ -83,7 +85,7 @@ class App {
   void syncRenderResolution(const Config &settings);
   void changeDisplay(Config settings);
   void restoreDefaults();
-  void adjust(int direction);
+  void adjust(int direction, bool fine = false);
   void backdrop(float opacity = 0.94f);
   void header(const char *section = nullptr);
   void button(int id, float x, float y, float w, const std::string &label, bool selected);
@@ -92,6 +94,7 @@ class App {
   void verifyInput();
   void verifyDisplay();
   void verifyAppearance();
+  void verifyMouseSettings();
   void verifyTracking();
   int profile();
   bool inside(float x, float y, float w, float h) const { return mouse_.x >= x && mouse_.x < x + w && mouse_.y >= y && mouse_.y < y + h; }
@@ -144,6 +147,7 @@ void App::init() {
     verifyInput();
     verifyDisplay();
     verifyAppearance();
+    verifyMouseSettings();
     verifyTracking();
   }
   SDL_Log("App initialized; settings: %s", data_.string().c_str());
@@ -212,7 +216,8 @@ Input App::input() {
       SDL_Log("Controller disconnected");
       pause("Controller disconnected - reconnect, then resume");
       scanPads();
-    } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+    } else if (e.type == SDL_EVENT_KEY_DOWN) {
+      if (e.key.repeat && !(screen_ == Screen::Settings && selection_ >= mouseCpiSetting && (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT))) continue;
       if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) {
         Config next = config_;
         next.fullscreen = !next.fullscreen;
@@ -231,9 +236,11 @@ Input App::input() {
           break;
         case SDLK_LEFT:
           in.left = true;
+          in.fineAdjust = (e.key.mod & SDL_KMOD_SHIFT) != 0;
           break;
         case SDLK_RIGHT:
           in.right = true;
+          in.fineAdjust = (e.key.mod & SDL_KMOD_SHIFT) != 0;
           break;
         case SDLK_RETURN:
         case SDLK_SPACE:
@@ -420,7 +427,7 @@ void App::shot() {
     missFlash_ = 0.10;
   sound(hit);
 }
-void App::adjust(int direction) {
+void App::adjust(int direction, bool fine) {
   switch (selection_) {
     case 0:
       config_.horizontalSpeed += direction * 15;
@@ -479,6 +486,15 @@ void App::adjust(int direction) {
       config_.crosshair = static_cast<Crosshair>((static_cast<int>(config_.crosshair) + direction + count) % count);
       break;
     }
+    case mouseCpiSetting:
+      config_.mouseCpi += direction * (fine ? 1 : 50);
+      break;
+    case mouseSensitivitySetting:
+      if (fine)
+        config_.mouseCmPer360 = (std::round(config_.mouseCmPer360 * 100) + direction) / 100;
+      else
+        config_.mouseCmPer360 = direction > 0 ? std::floor(config_.mouseCmPer360) + 1 : std::ceil(config_.mouseCmPer360) - 1;
+      break;
     default:
       break;
   }
@@ -505,7 +521,7 @@ void App::handleClick(Input &in) {
     }
   } else if (screen_ == Screen::Settings) {
     for (int i = 0; i < settingCount; ++i)
-      if (inside(72, settingTop + i * settingStep, 710, settingHeight)) {
+      if (inside(72, settingRowY(i), 710, settingHeight)) {
         selection_ = i;
         adjust(mouse_.x < 625 ? -1 : 1);
       }
@@ -551,9 +567,9 @@ void App::update(Input &in, double seconds) {
     }
   } else if (screen_ == Screen::Settings) {
     selection_ = (selection_ + nav + settingCount) % settingCount;
-    if (in.left) adjust(-1);
-    if (in.right) adjust(1);
-    if (in.confirm && (selection_ == 3 || selection_ >= 9)) adjust(1);
+    if (in.left) adjust(-1, in.fineAdjust);
+    if (in.right) adjust(1, in.fineAdjust);
+    if (in.confirm && (selection_ == 3 || (selection_ >= 9 && selection_ < mouseCpiSetting))) adjust(1);
     if (in.restart) restoreDefaults();
     if (in.back) {
       screen_ = settingsReturn_;
@@ -572,11 +588,10 @@ void App::update(Input &in, double seconds) {
     const bool tracking = isTracking(session_.mode());
     const Vec3 aimBefore = tracking ? camera_.forward() : Vec3{};
     const Vec2 stick = responseStick(rawStick_, config_.deadzone, config_.curve, config_.curveStrength);
-    if (std::isfinite(seconds) && seconds > 0) {
-      const auto stickMotion = camera_.turn(stick, config_.horizontalSpeed, config_.verticalSpeed, static_cast<float>(seconds), config_.invertY);
-      const auto mouseMotion = camera_.rotateDegrees({in.deltaX * 0.08f, -in.deltaY * 0.08f * (config_.invertY ? -1.0f : 1.0f)});
-      angularVelocity_ = angularVelocity({stickMotion.x + mouseMotion.x, stickMotion.y + mouseMotion.y}, seconds);
-    }
+    const auto stickMotion = camera_.turn(stick, config_.horizontalSpeed, config_.verticalSpeed, static_cast<float>(seconds), config_.invertY);
+    const float mouseGain = config_.mouseDegreesPerCount();
+    const auto mouseMotion = camera_.rotateDegrees({in.deltaX * mouseGain, in.deltaY * mouseGain * (config_.invertY ? 1.0f : -1.0f)});
+    angularVelocity_ = angularVelocity({stickMotion.x + mouseMotion.x, stickMotion.y + mouseMotion.y}, seconds);
     if (screen_ == Screen::Countdown) {
       countdown_ -= seconds;
       if (countdown_ <= 0) {
@@ -672,9 +687,11 @@ void App::drawSettings() {
   header("SETTINGS");
   r.text(72, 110, "Find your feel.", 34);
   r.text(810, 124, "INPUT MONITOR", 15, teal);
-  const std::array<std::string, settingCount> labels = {
-      "Horizontal max speed", "Vertical max speed", "Radial deadzone",     "Response curve", "Curve strength", "Horizontal FOV", "Target size",
-      "Round duration",       "Sound volume",       "Invert vertical aim", "VSync",          "Resolution",     "Fullscreen",     "Crosshair"};
+  r.text(72, mouseHeadingY, "MOUSE", 14, teal);
+  r.text(566, mouseHeadingY + 2, "SHIFT + LEFT/RIGHT: FINE", 11, muted);
+  constexpr std::array<const char *, settingCount> labels = {
+      "Horizontal max speed", "Vertical max speed",  "Radial deadzone", "Response curve", "Curve strength", "Horizontal FOV", "Target size", "Round duration",
+      "Sound volume",         "Invert vertical aim", "VSync",           "Resolution",     "Fullscreen",     "Crosshair",      "CPI",         "Sensitivity"};
   const std::string resolution = config_.fullscreen ? number(r.renderWidth()) + " x " + number(r.renderHeight())
                                                     : number(config_.resolutionWidth) + " x " + number(config_.resolutionHeight);
   const std::array<std::string, settingCount> values = {number(config_.horizontalSpeed) + " deg/s",
@@ -690,9 +707,11 @@ void App::drawSettings() {
                                                         config_.vsync ? "ON" : "OFF",
                                                         resolution,
                                                         config_.fullscreen ? "ON" : "OFF",
-                                                        crosshairName(config_.crosshair)};
+                                                        crosshairName(config_.crosshair),
+                                                        std::to_string(config_.mouseCpi) + " CPI",
+                                                        number(config_.mouseCmPer360, 2) + " cm/360"};
   for (int i = 0; i < settingCount; ++i) {
-    const float y = settingTop + i * settingStep;
+    const float y = settingRowY(i);
     const bool selected = selection_ == i, disabled = (i == 4 && config_.curve == ResponseCurve::Linear) || (i == 11 && config_.fullscreen);
     r.rect(72, y, 710, settingHeight, selected ? Color{0.09f, 0.16f, 0.18f} : Color{0.04f, 0.07f, 0.09f});
     if (selected) r.rect(72, y, 3, settingHeight, teal);
@@ -1017,7 +1036,7 @@ void App::verifyInput() {
   ensure(config_.curve == ResponseCurve::Linear && config_.curveStrength == 0.5f, "restore defaults resets curve and strength");
   selection_ = 0;
   key(SDLK_UP);
-  ensure(selection_ == 13, "settings navigation includes the final Crosshair row");
+  ensure(selection_ == mouseSensitivitySetting, "settings navigation wraps to the final mouse sensitivity row");
   key(SDLK_DOWN);
   ensure(selection_ == 0, "settings navigation wraps to first row");
   key(SDLK_ESCAPE);
@@ -1136,6 +1155,8 @@ void App::verifyInput() {
   SDL_SetJoystickVirtualButton(virtualJoystick, SDL_GAMEPAD_BUTTON_SOUTH, false);
   pump();
   config_.curve = ResponseCurve::Linear;
+  config_.mouseCpi = Config{}.mouseCpi;
+  config_.mouseCmPer360 = Config{}.mouseCmPer360;
   screen_ = Screen::Playing;
   camera_ = {};
   setCapture();
@@ -1149,7 +1170,8 @@ void App::verifyInput() {
   mouseMotion.deltaX = 25;
   mouseMotion.deltaY = -10;
   update(mouseMotion, 0.02);
-  ensure(std::abs(angularVelocity_.x - 280) < 0.1f && std::abs(angularVelocity_.y - 40) < 0.01f, "measured velocity combines actual mouse and stick rotation");
+  ensure(std::abs(angularVelocity_.x - 251.4375f) < 0.1f && std::abs(angularVelocity_.y - 28.575f) < 0.01f,
+         "measured velocity combines actual mouse and stick rotation");
   SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHTX, 0);
   pump();
   ensure(angularVelocity_.x == 0 && angularVelocity_.y == 0, "releasing stick clears velocity next frame");
@@ -1541,6 +1563,86 @@ void App::verifyAppearance() {
       "three center/arm pixel masks; "
       "settings/countdown/results at 1080p and 1440p");
 }
+void App::verifyMouseSettings() {
+  auto ensure = [](bool ok, const char *description) {
+    if (!ok) throw std::runtime_error(std::string("Mouse settings check: ") + description);
+  };
+  auto key = [&](SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE, bool repeat = false) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = code;
+    event.key.mod = mod;
+    event.key.repeat = repeat;
+    ensure(SDL_PushEvent(&event), "queue keyboard event");
+    auto in = input();
+    update(in, 0);
+  };
+  const Config original = config_;
+  Config preview;
+  preview.resolutionWidth = 1280;
+  preview.resolutionHeight = 720;
+  changeDisplay(preview);
+  screen_ = Screen::Settings;
+  selection_ = 0;
+  key(SDLK_UP);
+  ensure(selection_ == mouseSensitivitySetting, "up wraps from the first row to mouse sensitivity");
+  key(SDLK_LEFT, SDL_KMOD_SHIFT, true);
+  ensure(std::abs(config_.mouseCmPer360 - 39.99f) < 0.001f, "Shift plus repeated left makes a fine sensitivity adjustment");
+  key(SDLK_RIGHT);
+  key(SDLK_UP);
+  ensure(selection_ == mouseCpiSetting && config_.mouseCmPer360 == 40, "coarse sensitivity adjustment snaps to the next centimeter");
+  key(SDLK_UP);
+  ensure(selection_ == 13, "navigation from the mouse section reaches the crosshair row");
+  key(SDLK_DOWN);
+  key(SDLK_RIGHT);
+  key(SDLK_RIGHT, SDL_KMOD_SHIFT);
+  ensure(config_.mouseCpi == 451, "CPI supports coarse and single-count steps");
+  mouse_ = {700, settingRowY(mouseSensitivitySetting) + 10};
+  Input click{};
+  click.click = true;
+  update(click, 0);
+  key(SDLK_RETURN);
+  const auto saved = loadConfig(data_ / "settings.ini");
+  ensure(selection_ == mouseSensitivitySetting && saved.mouseCpi == 451 && saved.mouseCmPer360 == 41,
+         "mouse click targets the correct row and saves both values");
+  screenshot_ = data_ / "39-mouse-settings-720p.bmp";
+  for (int attempt = 0; attempt < 10 && !screenshot_.empty(); ++attempt) {
+    draw();
+    if (!screenshot_.empty()) SDL_Delay(10);
+  }
+  ensure(screenshot_.empty(), "capture 720p settings with the mouse section");
+
+  config_.mouseCpi = 1000;
+  config_.mouseCmPer360 = 25.4f;
+  screen_ = Screen::Countdown;
+  countdown_ = 3;
+  rawStick_ = {};
+  Input motion{};
+  motion.deltaX = 1000;
+  motion.deltaY = 100;
+  for (double seconds : {0.01, 0.02}) {
+    camera_ = {};
+    update(motion, seconds);
+    ensure(std::abs(camera_.yaw - radians(36)) < radians(0.001f) && std::abs(camera_.pitch + radians(3.6f)) < radians(0.001f),
+           "the same mouse counts produce the same rotation at different frame times");
+    ensure(std::abs(angularVelocity_.x - 36 / seconds) < 0.01, "HUD reports the measured mouse rotation per second");
+  }
+  screen_ = Screen::Settings;
+  config_.horizontalSpeed = 360;
+  config_.verticalSpeed = 240;
+  key(SDLK_R);
+  const auto reset = loadConfig(data_ / "settings.ini");
+  ensure(reset.mouseCpi == 400 && reset.mouseCmPer360 == 40 && reset.horizontalSpeed == 300 && reset.verticalSpeed == 300,
+         "restore defaults saves 400 CPI, 40 cm per turn, and 300 degrees per second on both stick axes");
+  changeDisplay(original);
+  renderer_->vsync(config_.vsync);
+  session_.reset(Mode::Gridshot, config_);
+  camera_ = {};
+  screen_ = Screen::Home;
+  selection_ = 0;
+  setCapture();
+  SDL_Log("MOUSE SETTINGS PASS: keyboard adjustment, click, persistence, defaults, frame-independent rotation, and 720p screenshot");
+}
 void App::verifyTracking() {
   auto ensure = [](bool ok, const char *description) {
     if (!ok) throw std::runtime_error(std::string("Tracking check: ") + description);
@@ -1802,6 +1904,8 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(data);
     joy::logFile.open(data / "joystick.log", std::ios::trunc);
     SDL_SetLogOutputFunction(joy::logOutput, nullptr);
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SPEED_SCALE, "1", SDL_HINT_OVERRIDE);
     if (smoke || profile) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) throw std::runtime_error(SDL_GetError());
     int result;

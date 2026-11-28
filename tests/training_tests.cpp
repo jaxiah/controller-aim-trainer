@@ -275,15 +275,21 @@ int main() {
   const auto temp = std::filesystem::temp_directory_path() / ("joystick-tests-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(temp);
   c.horizontalSpeed = 420;
+  c.verticalSpeed = 240;
   c.deadzone = 0.07f;
   c.invertY = true;
   c.vsync = false;
   c.curve = ResponseCurve::ReverseS;
   c.curveStrength = 0.75f;
+  c.mouseCpi = 1000;
+  c.mouseCmPer360 = 25.4f;
+  check(near(c.mouseDegreesPerCount(), 0.036, 1e-7), "10,000 mouse counts at 1,000 CPI and 25.4 cm must turn 360 degrees");
   check(saveConfig(temp / "settings.ini", c), "save settings");
   auto loaded = loadConfig(temp / "settings.ini");
-  check(near(loaded.horizontalSpeed, 420) && near(loaded.deadzone, 0.07) && loaded.invertY && !loaded.vsync, "settings round trip");
+  check(near(loaded.horizontalSpeed, 420) && near(loaded.verticalSpeed, 240) && near(loaded.deadzone, 0.07) && loaded.invertY && !loaded.vsync,
+        "settings round trip preserves explicitly saved turn speeds");
   check(loaded.curve == ResponseCurve::ReverseS && near(loaded.curveStrength, 0.75), "response curve and strength round trip");
+  check(loaded.mouseCpi == 1000 && near(loaded.mouseCmPer360, 25.4, 1e-5), "mouse CPI and sensitivity round trip");
   for (const auto style : {Crosshair::Original, Crosshair::SmallCross, Crosshair::Dot}) {
     Config reticle;
     reticle.crosshair = style;
@@ -321,6 +327,22 @@ int main() {
   check(loaded.curve == ResponseCurve::Linear && near(loaded.curveStrength, 0.5), "legacy settings retain linear behavior");
   check(loaded.resolutionWidth == 1920 && loaded.resolutionHeight == 1080 && !loaded.fullscreen, "legacy settings default to 1080p windowed");
   check(loaded.crosshair == Crosshair::Original && Config{}.crosshair == Crosshair::Original, "legacy and default settings retain original crosshair");
+  check(Config{}.horizontalSpeed == 300 && Config{}.verticalSpeed == 300 && loaded.verticalSpeed == 300, "missing turn speeds default to 300 on both axes");
+  check(loaded.mouseCpi == 400 && loaded.mouseCmPer360 == 40 && near(loaded.mouseDegreesPerCount(), 0.05715, 1e-7),
+        "legacy settings without mouse fields use 400 CPI and 40 cm per turn");
+  {
+    std::ofstream f(temp / "settings.ini");
+    f << "mouse_cpi=invalid\nmouse_cm_per_360=invalid\n";
+  }
+  loaded = loadConfig(temp / "settings.ini");
+  check(loaded.mouseCpi == 400 && loaded.mouseCmPer360 == 40, "malformed mouse settings keep the defaults");
+  loaded.horizontalSpeed = std::numeric_limits<float>::quiet_NaN();
+  loaded.verticalSpeed = std::numeric_limits<float>::infinity();
+  loaded.mouseCpi = 0;
+  loaded.mouseCmPer360 = 900;
+  loaded.sanitize();
+  check(loaded.horizontalSpeed == 300 && loaded.verticalSpeed == 300, "non-finite turn speeds fall back to 300 on both axes");
+  check(loaded.mouseCpi == 100 && loaded.mouseCmPer360 == 500 && std::isfinite(loaded.mouseDegreesPerCount()), "mouse settings are bounded safely");
   for (auto size : {std::pair{0, 0}, std::pair{1920, 1440}, std::pair{3840, 2160}, std::pair{-1, 1080}}) {
     Config display;
     display.resolutionWidth = size.first;

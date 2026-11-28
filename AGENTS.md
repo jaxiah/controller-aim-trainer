@@ -6,6 +6,7 @@
 - Use `controller-aim-trainer` as the GitHub repository name. The owner authorizes `git fetch` and `git pull`. GitHub access is read-only for the agent, and the owner handles pushes and other remote writes.
 - Active task: [display settings revision](docs/tasks/display-settings/spec.md). Previous features: [crosshair and text clarity](docs/tasks/crosshair-text/spec.md), [input latency investigation](docs/tasks/input-latency/spec.md), [response curves](docs/tasks/response-curves/spec.md), [angular velocity](docs/tasks/angular-velocity/spec.md). Product baseline: [aim trainer spec](docs/tasks/aim-trainer/spec.md).
 - Active feature: [tracking modes](docs/tasks/tracking/spec.md).
+- Mouse settings: [CPI and cm/360](docs/tasks/mouse-sensitivity/spec.md).
 - CI: [Windows workflow and verification status](docs/tasks/windows-ci/spec.md). GitHub Actions reuses `./scripts/build.ps1 -Verify`; keep `-Smoke` available for real Vulkan window and input checks.
 - Engineering reference: [docs/engineering-guide.md](docs/engineering-guide.md). Read it when establishing or changing the development method, or when a method question is not covered by these agreements and the relevant skill. It is not a required read for every small edit.
 - Task records: reuse any established convention; otherwise create `docs/tasks/<task>/spec.md` only when needed. Keep a discoverable pointer to active work, with optional state for long tasks.

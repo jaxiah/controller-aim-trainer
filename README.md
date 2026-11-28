@@ -21,9 +21,10 @@ Targets respawn on hit in Gridshot and Sixshot. In the tracking drills, just kee
 
 ## Make it feel right
 
-- Set horizontal and vertical turn speed, deadzone, field of view, target size, and round length.
+- Set horizontal and vertical turn speed, deadzone, field of view, target size, and round length. Controller turn speed defaults to 300 deg/s on both axes.
 - Pick from five stick curves and three crosshairs. The live monitor shows what your stick sends and how the curve changes it.
 - See actual camera speed in degrees per second while you aim. Practice without aim assist, then review your scores locally.
+- Set mouse CPI and cm/360 at the bottom of Settings. Defaults are 400 CPI and 40 cm/360. Use Left and Right to adjust, or hold Shift for finer steps.
 
 <details>
 <summary>See the settings screen</summary>

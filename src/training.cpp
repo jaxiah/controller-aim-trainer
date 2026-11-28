@@ -88,15 +88,19 @@ Vec2 Camera::turn(Vec2 input, float horizontal, float vertical, float seconds, b
   if (!std::isfinite(seconds) || seconds <= 0) return {};
   return rotateDegrees({input.x * horizontal * seconds, input.y * vertical * seconds * (invertY ? 1.0f : -1.0f)});
 }
+float Config::mouseDegreesPerCount() const { return 360.0f * 2.54f / (mouseCpi * mouseCmPer360); }
 void Config::sanitize() {
+  constexpr Config defaults{};
   auto bound = [](float &value, float fallback, float low, float high) { value = std::isfinite(value) ? std::clamp(value, low, high) : fallback; };
-  bound(horizontalSpeed, 360, 30, 900);
-  bound(verticalSpeed, 240, 30, 900);
+  bound(horizontalSpeed, defaults.horizontalSpeed, 30, 900);
+  bound(verticalSpeed, defaults.verticalSpeed, 30, 900);
   bound(deadzone, 0.1f, 0, 0.4f);
   bound(fov, 100, 60, 120);
   bound(targetScale, 1, 0.5f, 1.5f);
   bound(volume, 0.35f, 0, 1);
   duration = std::clamp(duration, 15, 300);
+  mouseCpi = std::clamp(mouseCpi, 100, 64000);
+  bound(mouseCmPer360, defaults.mouseCmPer360, 1, 500);
   if (static_cast<int>(curve) < 0 || curve >= ResponseCurve::Count) curve = ResponseCurve::Linear;
   bound(curveStrength, 0.5f, 0, 1);
   if (static_cast<int>(crosshair) < 0 || crosshair >= Crosshair::Count) crosshair = Crosshair::Original;
@@ -150,6 +154,12 @@ Config loadConfig(const std::filesystem::path &path) {
     } else if (key == "crosshair") {
       int v = 0;
       if (value >> v) c.crosshair = static_cast<Crosshair>(v);
+    } else if (key == "mouse_cpi") {
+      int v = 0;
+      if (value >> v) c.mouseCpi = v;
+    } else if (key == "mouse_cm_per_360") {
+      float v = 0;
+      if (value >> v) c.mouseCmPer360 = v;
     }
   }
   c.sanitize();
@@ -163,7 +173,7 @@ bool saveConfig(const std::filesystem::path &path, const Config &config) {
     << "\nhorizontal_fov=" << c.fov << "\ntarget_scale=" << c.targetScale << "\nvolume=" << c.volume << "\nduration=" << c.duration
     << "\ninvert_y=" << c.invertY << "\nvsync=" << c.vsync << "\nresponse_curve=" << static_cast<int>(c.curve) << "\ncurve_strength=" << c.curveStrength
     << "\nresolution_width=" << c.resolutionWidth << "\nresolution_height=" << c.resolutionHeight << "\nfullscreen=" << c.fullscreen
-    << "\ncrosshair=" << static_cast<int>(c.crosshair) << '\n';
+    << "\ncrosshair=" << static_cast<int>(c.crosshair) << "\nmouse_cpi=" << c.mouseCpi << "\nmouse_cm_per_360=" << c.mouseCmPer360 << '\n';
   return bool(f);
 }
 const char *modeName(Mode mode) {

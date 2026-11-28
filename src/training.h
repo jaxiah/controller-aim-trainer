@@ -59,7 +59,7 @@ struct Camera {
 enum class Crosshair { Original, SmallCross, Dot, Count };
 const char *crosshairName(Crosshair style);
 struct Config {
-  float horizontalSpeed = 360, verticalSpeed = 240, deadzone = 0.10f, fov = 100, targetScale = 1, volume = 0.35f;
+  float horizontalSpeed = 300, verticalSpeed = 300, deadzone = 0.10f, fov = 100, targetScale = 1, volume = 0.35f;
   int duration = 60;
   bool invertY = false, vsync = true;
   ResponseCurve curve = ResponseCurve::Linear;
@@ -67,6 +67,9 @@ struct Config {
   int resolutionWidth = 1920, resolutionHeight = 1080;
   bool fullscreen = false;
   Crosshair crosshair = Crosshair::Original;
+  int mouseCpi = 400;
+  float mouseCmPer360 = 40.0f;
+  float mouseDegreesPerCount() const;
   void sanitize();
 };
 Config loadConfig(const std::filesystem::path &path);
