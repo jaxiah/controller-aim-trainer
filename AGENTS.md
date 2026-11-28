@@ -28,6 +28,7 @@
 
 ## Engineering Agreements
 
+- After editing C++ code, run `clang-format` with the repository's `.clang-format`. Format the changed lines in existing files and format new files in full.
 - Read the project's entry point, relevant documentation, and established architecture constraints. Investigate available facts before asking the user.
 - Own the decision to write a spec. Before implementing features with meaningful behavioral constraints or consequential decisions, or work spanning stages/sessions, create or update a lightweight task record without waiting for a user reminder. Small clear edits can proceed directly.
 - Preserve explicit requirements, exceptions, and decision reasons; distinguish agreements, suggestions, and assumptions. Capture clear requirements without repeating an interview. Ask about consequential choices outside delegated authority, not ordinary implementation details.

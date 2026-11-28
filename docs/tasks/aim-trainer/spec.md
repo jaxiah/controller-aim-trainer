@@ -1,4 +1,4 @@
-# Joystick 手柄练枪程序
+# Controller Aim Trainer
 
 ## 目标与已确认需求
 
@@ -44,7 +44,7 @@
 
 ## 进度与恢复
 
-- 首个可玩版本已实现，入口为 `build/bin/joystick.exe` 或 `run.cmd`；构建、控制及数据位置见 `README.md`。
+- 首个可玩版本已实现。当前入口为 `build/bin/aim-trainer.exe` 或 `run.cmd`，构建、控制及数据位置见 `README.md`。
 - 后续功能：已加入[实时角速度](../angular-velocity/spec.md)和[五种响应曲线及设置页图表](../response-curves/spec.md)。首版“其他曲线暂不实现”范围已被用户后续授权更新；默认仍为 Linear。
 - 已执行 `./scripts/build.ps1 -Smoke`：Release 编译无警告，CTest 的训练行为套件通过（6,770 项断言）；应用报告 `INPUT PASS`、`GAMEPAD PASS` 和 `SMOKE PASS`，实际设备为 NVIDIA GeForce RTX 4060 Ti，GPU_errors=0。
 - 检查证据位于 `build/qa/joystick.log` 和 `01-home.bmp` 至 `08-resized.bmp`。已人工查看渲染截图并修正 SDL 标准化坐标下的上下翻转问题。截图不依赖桌面抓取，而是从实际 GPU 渲染目标读回。

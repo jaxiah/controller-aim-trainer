@@ -4,7 +4,7 @@
 
 - 新增两种追踪训练，补充 Gridshot 与 Sixshot 的静止靶定位训练。用户确认方案并授权实现。
 - 保持固定站位和右摇杆转视角，复用现有灵敏度、死区、响应曲线、FOV、准星、靶子大小和局长。
-- 参考 Aimlabs 的 Smoothbot 长距离平滑跟随与 Strafetrack 变向追踪，以及 Voltaic 在 KovaaK’s 中使用的 Close Fast Strafes Invincible。场景采用 joystick 的球靶、训练场与独立参数。[Aimlabs Trackmaxxing](https://aimlabs.com/articles/aimlabs/play-the-trackmaxxing-routine-to-improve-your-season-2-tracking-benchmarks/) · [Voltaic Reactive Tracking](https://voltaic.gg/resources/reactive-tracking-kovaaks)
+- 参考 Aimlabs 的 Smoothbot 长距离平滑跟随与 Strafetrack 变向追踪，以及 Voltaic 在 KovaaK’s 中使用的 Close Fast Strafes Invincible。场景沿用现有球靶和训练场，各模式使用独立参数。[Aimlabs Trackmaxxing](https://aimlabs.com/articles/aimlabs/play-the-trackmaxxing-routine-to-improve-your-season-2-tracking-benchmarks/) · [Voltaic Reactive Tracking](https://voltaic.gg/resources/reactive-tracking-kovaaks)
 
 ## 两种模式
 
