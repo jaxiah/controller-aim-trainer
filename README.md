@@ -34,16 +34,16 @@ Targets respawn on hit in Gridshot and Sixshot. In the tracking drills, just kee
 
 ## Build and play
 
-Download the [Windows Nightly ZIP](https://github.com/jaxiah/controller-aim-trainer/releases/download/nightly/controller-aim-trainer-windows-x64.zip) from the [Nightly prerelease](https://github.com/jaxiah/controller-aim-trainer/releases/tag/nightly), then unzip it and open `joystick.exe`. You need Windows x64 and a Vulkan-capable graphics driver. Install the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if Windows reports a missing MSVC runtime DLL.
+Choose a Nightly build from [GitHub Releases](https://github.com/jaxiah/controller-aim-trainer/releases), download its Windows x64 ZIP from **Assets**, then unzip it and open `aim-trainer.exe`. The release names show the build date and short commit ID so you can pick an earlier build. You need Windows x64 and a Vulkan-capable graphics driver. Install the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if Windows reports a missing MSVC runtime DLL.
 
-To build from source on **Windows x64**, install the MSVC C++ tools and Windows SDK, CMake 3.24 or newer, Ninja, and the Vulkan SDK with the **SDL libraries and headers** component. Then run this from the project folder in PowerShell.
+To build from source on **Windows x64**, install the MSVC C++ tools and Windows SDK, CMake 3.24 or newer, and Ninja. Extract the [SDL3 Visual C++ development ZIP](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20) (`SDL3-devel-*-VC.zip`) and the [glslang Windows x64 release ZIP](https://github.com/KhronosGroup/glslang/releases/tag/16.6.0). Run this from the project folder in PowerShell with the paths to those packages.
 
 ```powershell
-./scripts/build.ps1
+./scripts/build.ps1 -Sdl3Dir 'C:/path/to/SDL3-3.4.20/cmake' -Glslang 'C:/path/to/glslang/bin/glslang.exe'
 ./run.cmd
 ```
 
-The app is built in `build/bin`. Keep `joystick.exe`, `SDL3.dll`, and the `shaders` folder together. The build script also accepts `-SdkRoot` to select a Vulkan SDK installation.
+You can also set `SDL3_DIR` in your environment and put `glslang.exe` on `PATH`. The build compiles the GLSL shaders from source. Keep `aim-trainer.exe`, `SDL3.dll`, and the `shaders` folder together in `build/bin`.
 
 | Action | Controller | Keyboard and mouse |
 | --- | --- | --- |
@@ -62,8 +62,8 @@ Built with C++20, SDL3, and the SDL GPU Vulkan backend. The [training core](src/
 
 - `./scripts/build.ps1 -Verify` builds and runs the core tests.
 - `./scripts/build.ps1 -Smoke` also checks real Vulkan rendering and virtual controller input. Logs and screenshots go to `build/qa`.
-- Run `./build/bin/joystick.exe --profile --data-dir ./build/qa-latency-local` to compare frame scheduling and CPU time from input sampling to GPU submission.
+- Run `./build/bin/aim-trainer.exe --profile --data-dir ./build/qa-latency-local` to compare frame scheduling and CPU time from input sampling to GPU submission.
 
-[Windows CI](.github/workflows/windows-ci.yml) runs `-Verify` when you push to `master` or open a pull request targeting it. A successful push build at the tip of `master` updates Nightly. Run `-Smoke` locally when changing rendering or controller input.
+[Windows CI](.github/workflows/windows-ci.yml) runs `-Verify` when you push to `master` or open a pull request targeting it. Successful push builds publish separate Nightly prereleases tagged `nightly-YYYY-MM-DD-<short-sha>` using the workflow run's UTC date. Run `-Smoke` locally when changing rendering or controller input.
 
 See the design notes for [tracking and scoring](docs/tasks/tracking/spec.md), [response curves](docs/tasks/response-curves/spec.md), [camera speed](docs/tasks/angular-velocity/spec.md), and [input latency](docs/tasks/input-latency/spec.md).

@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
@@ -28,42 +28,45 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Vulkan SDK with SDL3
-        id: sdk
+      - name: Download SDL3 and glslang
+        id: dependencies
         run: |
-          $version = '1.4.363.1'
-          $expectedHash = 'c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a'
-          $sdkRoot = Join-Path $env:RUNNER_TEMP "VulkanSDK/$version"
-          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk-$version.exe"
-          $url = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri $url -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expectedHash) {
-              throw "Vulkan SDK $version installer SHA-256 mismatch"
-          }
-
-          # LunarG's component name includes both SDL2 and SDL3.
-          $arguments = @(
-              '--root', ('"' + $sdkRoot + '"'), '--accept-licenses', '--default-answer',
-              '--confirm-command', 'install', 'com.lunarg.vulkan.core', 'com.lunarg.vulkan.sdl2'
-          )
-          $install = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "Vulkan SDK install failed with exit code $($install.ExitCode)" }
-          foreach ($file in @('cmake/SDL3Config.cmake', 'Bin/SDL3.dll', 'Bin/glslc.exe')) {
-              if (!(Test-Path -LiteralPath (Join-Path $sdkRoot $file) -PathType Leaf)) {
-                  throw "Vulkan SDK $version is missing $file"
+          $sdlVersion = '3.4.20'
+          $glslangVersion = '16.6.0'
+          $dependencies = @(
+              @{
+                  Name = 'SDL3'
+                  Url = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVersion/SDL3-devel-$sdlVersion-VC.zip"
+                  Sha256 = '1ec3009655ee37b1f73e52b3b120acc5afd8abaf9532f3303b1bf1dfe91b5969'
               }
+              @{
+                  Name = 'glslang'
+                  Url = "https://github.com/KhronosGroup/glslang/releases/download/$glslangVersion/glslang-$glslangVersion-windows-x86_64-release.zip"
+                  Sha256 = '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b'
+              }
+          )
+          $ProgressPreference = 'SilentlyContinue'
+          foreach ($dependency in $dependencies) {
+              $archive = Join-Path $env:RUNNER_TEMP "$($dependency.Name).zip"
+              $destination = Join-Path $env:RUNNER_TEMP $dependency.Name
+              Invoke-WebRequest -Uri $dependency.Url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+              if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $dependency.Sha256) {
+                  throw "$($dependency.Name) archive SHA-256 mismatch"
+              }
+              Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
           }
-          "root=$sdkRoot" >> $env:GITHUB_OUTPUT
+          "sdl3_dir=$(Join-Path $env:RUNNER_TEMP "SDL3/SDL3-$sdlVersion/cmake")" >> $env:GITHUB_OUTPUT
+          "glslang_exe=$(Join-Path $env:RUNNER_TEMP 'glslang/bin/glslang.exe')" >> $env:GITHUB_OUTPUT
 
       - name: Build Release and run core tests
         env:
-          VULKAN_SDK: ${{ steps.sdk.outputs.root }}
-        run: ./scripts/build.ps1 -Verify -SdkRoot $env:VULKAN_SDK
+          SDL3_DIR: ${{ steps.dependencies.outputs.sdl3_dir }}
+          GLSLANG_EXE: ${{ steps.dependencies.outputs.glslang_exe }}
+        run: ./scripts/build.ps1 -Verify -Glslang $env:GLSLANG_EXE
 
       - name: Prepare the Windows bundle
         run: |
-          $files = @('joystick.exe', 'SDL3.dll', 'shaders/color.frag.spv',
+          $files = @('aim-trainer.exe', 'SDL3.dll', 'shaders/color.frag.spv',
                      'shaders/world.vert.spv', 'shaders/ui.frag.spv', 'shaders/ui.vert.spv')
           foreach ($file in $files) {
               if (!(Test-Path -LiteralPath (Join-Path 'build/bin' $file) -PathType Leaf)) {
@@ -87,6 +90,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
 
     steps:
@@ -103,24 +107,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          master_sha=$(gh api "repos/$GH_REPO/git/ref/heads/master" --jq '.object.sha')
-          if [[ "$master_sha" != "$GITHUB_SHA" ]]; then
-            echo "Skipping Nightly for a build that is no longer at the tip of master."
+          run_date=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq '.created_at[0:10]')
+          if [[ ! "$run_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "Could not determine the workflow run date." >&2
+            exit 1
+          fi
+
+          tag="nightly-$run_date-${GITHUB_SHA:0:12}"
+          if is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft') && [[ "$is_draft" == false ]]; then
+            echo "$tag is already published."
             exit 0
           fi
 
-          asset=controller-aim-trainer-windows-x64.zip
-          zip -r "$asset" joystick.exe SDL3.dll LICENSE.txt shaders
+          asset="controller-aim-trainer-windows-x64-$tag.zip"
+          zip -r "$asset" aim-trainer.exe SDL3.dll LICENSE.txt shaders
           notes=$(printf 'Windows x64 build of `%s`.\n\n[Build and test results](%s/%s/actions/runs/%s)' \
             "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID")
 
-          if gh release view nightly --json tagName > /dev/null; then
-            gh release upload nightly "$asset" --clobber
-            # Keep GitHub's generated source archives aligned with the Windows build.
-            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
-              -f "sha=$GITHUB_SHA" -F force=true > /dev/null
-            gh release edit nightly --notes "$notes" --prerelease --latest=false --draft=false
+          if [[ "$is_draft" == true ]]; then
+            gh release upload "$tag" "$asset" --clobber
+            gh release edit "$tag" --notes "$notes" --prerelease --latest=false --draft=false
           else
-            gh release create nightly "$asset" --target "$GITHUB_SHA" \
-              --title Nightly --notes "$notes" --prerelease --latest=false
+            gh release create "$tag" "$asset" --target "$GITHUB_SHA" \
+              --title "$tag" --notes "$notes" --prerelease --latest=false
           fi

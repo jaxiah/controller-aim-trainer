@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(SDL3 3.2 CONFIG REQUIRED)
-find_program(GLSLC glslc HINTS "${SDL3_DIR}/../Bin" "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+find_program(GLSLANG NAMES glslang glslangValidator REQUIRED)
 
 add_library(training src/training.cpp)
 target_include_directories(training PUBLIC src)
@@ -25,8 +25,8 @@ foreach(SHADER world.vert ui.vert color.frag ui.frag)
   set(OUTPUT "${CMAKE_BINARY_DIR}/bin/shaders/${SHADER}.spv")
   add_custom_command(OUTPUT "${OUTPUT}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
-    COMMAND "${GLSLC}" "${CMAKE_SOURCE_DIR}/shaders/${SHADER}" -o "${OUTPUT}"
-    DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${SHADER}" VERBATIM)
+    COMMAND "${GLSLANG}" -V "${CMAKE_SOURCE_DIR}/shaders/${SHADER}" -o "${OUTPUT}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${SHADER}" "${GLSLANG}" VERBATIM)
   list(APPEND SHADER_OUTPUTS "${OUTPUT}")
 endforeach()
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
@@ -36,6 +36,8 @@ if(WIN32)
   target_link_libraries(joystick PRIVATE gdi32)
 endif()
 add_dependencies(joystick shaders)
-set_target_properties(joystick PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(joystick PROPERTIES
+  OUTPUT_NAME aim-trainer
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_custom_command(TARGET joystick POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:joystick>" VERBATIM)
