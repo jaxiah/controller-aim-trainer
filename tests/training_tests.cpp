@@ -107,11 +107,12 @@ int main() {
   validateCurves();
   TriggerLatch trigger;
   check(!trigger.update(0), "released trigger does not fire");
-  check(!trigger.update(0.3f), "partial trigger below firing threshold does not fire");
-  check(trigger.update(0.8f), "trigger press fires once");
+  check(!trigger.update(0.24f), "trigger travel below 25 percent does not fire");
+  check(trigger.update(0.3f), "a shallow trigger press fires before half travel");
   for (int i = 0; i < 100; ++i) check(!trigger.update(1), "held trigger does not auto-fire");
-  check(!trigger.update(0.3f) && !trigger.update(0.7f), "trigger jitter without release does not refire");
-  check(!trigger.update(0) && trigger.update(0.8f), "release rearms the next shot");
+  check(!trigger.update(0.16f) && !trigger.update(0.3f), "trigger jitter without release does not refire");
+  check(!trigger.update(0.14f) && trigger.update(0.3f), "release below 15 percent rearms another shallow press");
+  check(!trigger.update(0) && trigger.update(1), "a digital trigger still fires on the next press");
   check(near(linearStick({0.05f, -0.05f}, 0.1f).x, 0), "radial deadzone suppresses center drift");
   check(near(linearStick({0.55f, 0}, 0.1f).x, 0.5), "half effective travel gives half speed");
   const auto diagonal = linearStick({1, 1}, 0.1f);
@@ -204,7 +205,10 @@ int main() {
     s.tick(1000);
     check(s.phase() == Phase::Finished && near(s.stats().elapsed, 60), "round finishes exactly at configured duration");
     check(!s.shoot(s.targets()[0].position) && s.stats().shots == 201, "finished round cannot shoot");
-    check(near(s.stats().hitsPerSecond(), 200.0 / 60), "hits per second uses active time");
+    const auto milliseconds = millisecondsPerHit(s.stats().elapsed, s.stats().hits);
+    check(milliseconds && near(*milliseconds, 300), "200 hits in 60 active seconds average 300 milliseconds per hit");
+    check(!millisecondsPerHit(s.stats().elapsed, 0), "a round without hits has no time per hit");
+    check(!millisecondsPerHit(0, s.stats().hits), "a round without elapsed time has no time per hit");
     s.reset(mode, c);
     check(s.stats().shots == 0 && near(s.stats().elapsed, 0), "restart clears round stats");
   }

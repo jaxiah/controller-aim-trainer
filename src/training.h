@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -37,7 +38,7 @@ class TriggerLatch {
  public:
   bool update(float value) {
     if (value < 0.15f) held_ = false;
-    if (value > 0.55f && !held_) {
+    if (value > 0.25f && !held_) {
       held_ = true;
       return true;
     }
@@ -96,8 +97,11 @@ struct Stats {
   TrackingStats tracking;
   double trackingRate() const { return tracking.rate(elapsed); }
   double accuracy() const { return shots ? 100.0 * hits / shots : 0; }
-  double hitsPerSecond() const { return elapsed > 0 ? hits / elapsed : 0; }
 };
+inline std::optional<double> millisecondsPerHit(double elapsed, int hits) {
+  if (elapsed <= 0 || hits <= 0) return std::nullopt;
+  return 1000.0 * elapsed / hits;
+}
 class Session {
  public:
   explicit Session(unsigned seed = std::random_device{}()) : random_(seed) {}

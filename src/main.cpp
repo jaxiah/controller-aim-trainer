@@ -28,6 +28,10 @@ std::string number(double value, int precision = 0) {
   s << std::fixed << std::setprecision(precision) << value;
   return s.str();
 }
+std::string formatMillisecondsPerHit(double elapsed, int hits) {
+  const auto milliseconds = millisecondsPerHit(elapsed, hits);
+  return milliseconds ? number(*milliseconds) : "--";
+}
 std::string speedNumber(float value) {
   if (std::abs(value) < 0.05f) value = 0;
   return (value > 0 ? "+" : "") + number(value, 1);
@@ -43,13 +47,14 @@ std::string formatTimestamp(std::int64_t timestamp) {
 }
 float axis(Sint16 value) { return value < 0 ? value / 32768.0f : value / 32767.0f; }
 std::filesystem::path utf8Path(const char *value) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(value))); }
-enum class Screen { Home, Settings, Countdown, Playing, Paused, Results };
+enum class Screen { Home, ConfirmQuit, Settings, Countdown, Playing, Paused, Results };
 constexpr int mouseCpiSetting = 14, mouseSensitivitySetting = 15, settingCount = mouseSensitivitySetting + 1;
 constexpr float settingTop = 152, settingStep = 25, settingHeight = 23;
 constexpr float mouseHeadingY = settingTop + mouseCpiSetting * settingStep + 3;
 constexpr float settingRowY(int index) { return settingTop + index * settingStep + (index >= mouseCpiSetting ? 23 : 0); }
 constexpr std::array homeModes = {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover};
 constexpr int homeSettings = static_cast<int>(homeModes.size()), homeQuit = homeSettings + 1;
+constexpr float quitCancelX = 458, quitExitX = 660, quitButtonY = 355, quitButtonWidth = 162;
 constexpr size_t historyRowsPerPage = 8;
 constexpr float historyLeft = 456, historyRight = 1208;
 constexpr float pagerTop = 558, pagerWidth = 132, pagerHeight = 38, nextPageX = historyRight - pagerWidth;
@@ -81,6 +86,7 @@ class App {
   void update(Input &input, double seconds);
   void draw(bool capturePresentation = false);
   void drawHome();
+  void drawQuitConfirmation();
   void drawSettings();
   void drawCurve();
   void drawHUD();
@@ -121,6 +127,7 @@ class App {
   bool inside(float x, float y, float w, float h) const { return mouse_.x >= x && mouse_.x < x + w && mouse_.y >= y && mouse_.y < y + h; }
   std::filesystem::path data_, historyPath_;
   bool smoke_{}, profile_{}, running_ = true, pausedCountdown_ = false, focused_ = true;
+  bool quitSelected_ = false;
   TriggerLatch trigger_;
   SDL_Window *window_{};
   SDL_Gamepad *pad_{};
@@ -466,10 +473,10 @@ void App::shot() {
 void App::adjust(int direction, bool fine) {
   switch (selection_) {
     case 0:
-      config_.horizontalSpeed += direction * 15;
+      config_.horizontalSpeed += direction * 5;
       break;
     case 1:
-      config_.verticalSpeed += direction * 15;
+      config_.verticalSpeed += direction * 5;
       break;
     case 2:
       config_.deadzone += direction * 0.01f;
@@ -555,6 +562,11 @@ void App::handleClick(Input &in) {
       selection_ = homeQuit;
       in.confirm = true;
     }
+  } else if (screen_ == Screen::ConfirmQuit) {
+    if (inside(quitCancelX, quitButtonY, quitButtonWidth, 54) || inside(quitExitX, quitButtonY, quitButtonWidth, 54)) {
+      quitSelected_ = mouse_.x >= quitExitX;
+      in.confirm = true;
+    }
   } else if (screen_ == Screen::Settings) {
     for (int i = 0; i < settingCount; ++i)
       if (inside(72, settingRowY(i), 710, settingHeight)) {
@@ -592,16 +604,24 @@ void App::update(Input &in, double seconds) {
   if (screen_ == Screen::Home) {
     selection_ = (selection_ + 2 * nav + 6) % 6;
     if (in.left || in.right) selection_ ^= 1;
-    if (in.back) running_ = false;
-    if (in.confirm) {
+    if (in.back || (in.confirm && selection_ == homeQuit)) {
+      screen_ = Screen::ConfirmQuit;
+      quitSelected_ = false;
+    } else if (in.confirm) {
       if (selection_ < homeSettings)
         beginRound(homeModes[selection_]);
-      else if (selection_ == homeSettings) {
+      else {
         settingsReturn_ = Screen::Home;
         screen_ = Screen::Settings;
         selection_ = 0;
-      } else
-        running_ = false;
+      }
+    }
+  } else if (screen_ == Screen::ConfirmQuit) {
+    if (!in.click && in.left != in.right) quitSelected_ = in.right;
+    if (in.back || (in.confirm && !quitSelected_)) {
+      screen_ = Screen::Home;
+    } else if (in.confirm) {
+      running_ = false;
     }
   } else if (screen_ == Screen::Settings) {
     selection_ = (selection_ + nav + settingCount) % settingCount;
@@ -719,6 +739,15 @@ void App::drawHome() {
   r.text(72, 666, "D-PAD / LEFT STICK  Navigate     A / ENTER  Select", 14, muted);
   const std::string name = pad_ ? padName_ : "Connect a controller at any time";
   r.text(1208 - r.textWidth(name, 14), 666, name, 14, pad_ ? teal : muted);
+}
+void App::drawQuitConfirmation() {
+  auto &r = *renderer_;
+  backdrop(0.78f);
+  r.rect(408, 242, 464, 214, {0.04f, 0.075f, 0.10f});
+  r.centered(640, 278, "Quit the trainer?", 32);
+  button(0, quitCancelX, quitButtonY, quitButtonWidth, "Cancel", !quitSelected_);
+  button(1, quitExitX, quitButtonY, quitButtonWidth, "Quit", quitSelected_);
+  r.centered(640, 425, "LEFT / RIGHT  Select     A / ENTER  Confirm", 13, muted);
 }
 void App::drawSettings() {
   auto &r = *renderer_;
@@ -853,7 +882,7 @@ void App::drawHUD() {
                     "R  Restart"
                   : "RT / CLICK  Shoot     MENU / ESC  Pause     X / R  Restart",
          14, muted);
-  if (!tracking) r.text(1090, 669, number(stats.hitsPerSecond(), 2) + " HITS / SEC", 13, teal);
+  if (!tracking) r.text(1090, 669, formatMillisecondsPerHit(stats.elapsed, stats.hits) + " ms/hit", 13, teal);
 }
 void App::drawCrosshair(float x, float y, bool feedback) {
   auto &r = *renderer_;
@@ -910,9 +939,9 @@ void App::drawResults() {
   const std::array<std::string, 4> values =
       tracking ? std::array<std::string, 4>{number(s.trackingRate(), 1) + "%", number(t.secondsOnTarget, 2) + " s", number(t.longestStreak, 2) + " s",
                                             t.turnSeconds > 0 ? number(t.turnRate(), 1) + "%" : "--"}
-               : std::array<std::string, 4>{number(s.hits), number(s.accuracy(), 1) + "%", number(s.hitsPerSecond(), 2), number(s.shots)};
+               : std::array<std::string, 4>{number(s.hits), number(s.accuracy(), 1) + "%", formatMillisecondsPerHit(s.elapsed, s.hits), number(s.shots)};
   const std::array labels = tracking ? std::array{"TRACKING RATE", "TIME ON TARGET", "LONGEST STREAK", "AFTER TURN / 0.5 S"}
-                                     : std::array{"TARGETS HIT", "ACCURACY", "HITS / SECOND", "SHOTS FIRED"};
+                                     : std::array{"TARGETS HIT", "ACCURACY", "ms/hit", "SHOTS FIRED"};
   const int cards = session_.mode() == Mode::GlideTrack ? 3 : 4;
   for (int i = 0; i < cards; ++i) {
     const float x = 72 + (i % 2) * 180.0f, y = 204 + (i / 2) * 82.0f;
@@ -978,7 +1007,7 @@ void App::drawHistory() {
   const bool tracking = isTracking(session_.mode()), strafe = session_.mode() == Mode::StrafeRecover;
   constexpr std::array columns = {472.0f, 525.0f, 731.0f, 826.0f, 924.0f, 1018.0f, 1122.0f};
   const auto headings = tracking ? std::array{"RANK", "PLAYED (LOCAL)", "RATE", "ON TARGET", "STREAK", strafe ? "AFTER TURN" : "", "DURATION"}
-                                 : std::array{"RANK", "PLAYED (LOCAL)", "HITS", "SHOTS", "ACCURACY", "HITS / SEC", "DURATION"};
+                                 : std::array{"RANK", "PLAYED (LOCAL)", "HITS", "SHOTS", "ACCURACY", "ms/hit", "DURATION"};
   for (size_t col = 0; col < columns.size(); ++col) r.text(columns[col], 177, headings[col], 13, muted);
   if (records.empty()) r.text(historyLeft, 222, "No completed rounds yet.", 16, muted);
   const size_t first = historyPage_ * historyRowsPerPage;
@@ -999,7 +1028,7 @@ void App::drawHistory() {
                                               std::to_string(record.hits),
                                               std::to_string(record.shots),
                                               number(record.shots ? 100.0 * record.hits / record.shots : 0, 1) + "%",
-                                              number(record.hits / record.seconds, 2),
+                                              formatMillisecondsPerHit(record.seconds, record.hits),
                                               duration};
     const float y = 202 + static_cast<float>(row) * 41;
     const bool newest = index + 1 == records.size();
@@ -1032,6 +1061,10 @@ void App::draw(bool capturePresentation) {
   switch (screen_) {
     case Screen::Home:
       drawHome();
+      break;
+    case Screen::ConfirmQuit:
+      drawHome();
+      drawQuitConfirmation();
       break;
     case Screen::Settings:
       drawSettings();
@@ -1073,6 +1106,33 @@ void App::verifyInput() {
     update(in, dt);
   };
   const Config original = config_;
+  key(SDLK_ESCAPE);
+  ensure(running_ && screen_ == Screen::ConfirmQuit && !quitSelected_, "home Escape opens the prompt with Cancel selected");
+  key(SDLK_RETURN);
+  ensure(running_ && screen_ == Screen::Home && selection_ == 0, "confirming the default action cancels quit");
+  key(SDLK_ESCAPE);
+  key(SDLK_ESCAPE);
+  ensure(running_ && screen_ == Screen::Home, "Escape dismisses the quit prompt");
+  auto clickAt = [&](float x, float y) {
+    mouse_ = {x, y};
+    Input clicked{};
+    clicked.click = true;
+    update(clicked, 0.016);
+  };
+  clickAt(414, 575);
+  ensure(running_ && screen_ == Screen::ConfirmQuit && !quitSelected_, "clicking Quit opens the same confirmation");
+  clickAt(95, 241);
+  ensure(screen_ == Screen::ConfirmQuit && running_, "clicks behind the prompt leave the home menu alone");
+  clickAt(quitCancelX + 10, quitButtonY + 10);
+  ensure(screen_ == Screen::Home && running_ && selection_ == homeQuit, "mouse Cancel restores the home selection");
+  key(SDLK_RETURN);
+  key(SDLK_RIGHT);
+  key(SDLK_RETURN);
+  ensure(!running_, "selecting and confirming Quit exits");
+  running_ = true;
+  screen_ = Screen::Home;
+  selection_ = 0;
+  SDL_Log("QUIT CONFIRMATION PASS: Escape, mouse, safe default, and explicit confirmation");
   key(SDLK_RIGHT);
   key(SDLK_RETURN);
   ensure(screen_ == Screen::Countdown && session_.mode() == Mode::Sixshot, "menu selects Sixshot");
@@ -1128,8 +1188,13 @@ void App::verifyInput() {
   key(SDLK_RETURN);
   ensure(screen_ == Screen::Settings, "menu reaches settings");
   key(SDLK_RIGHT);
-  ensure(nearbyint(loadConfig(data_ / "settings.ini").horizontalSpeed) == nearbyint(std::min(original.horizontalSpeed + 15, 900.0f)),
-         "settings input persists to disk");
+  ensure(std::abs(loadConfig(data_ / "settings.ini").horizontalSpeed - std::min(original.horizontalSpeed + 5, 900.0f)) < 0.001f,
+         "horizontal max speed increases by five and persists to disk");
+  key(SDLK_DOWN);
+  key(SDLK_LEFT);
+  ensure(std::abs(loadConfig(data_ / "settings.ini").verticalSpeed - std::max(original.verticalSpeed - 5, 30.0f)) < 0.001f,
+         "vertical max speed decreases by five and persists to disk");
+  key(SDLK_UP);
   config_.curve = ResponseCurve::Linear;
   config_.curveStrength = 0.5f;
   key(SDLK_DOWN);
@@ -1326,9 +1391,10 @@ void App::verifyInput() {
   const auto aim = session_.targets()[0].position;
   camera_.yaw = std::atan2(aim.x, aim.z);
   camera_.pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
-  SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767);
+  constexpr Sint16 shallowTrigger = -13107;  // About 30% after mapping the signed joystick axis to the gamepad trigger range.
+  SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, shallowTrigger);
   pump();
-  ensure(session_.stats().shots == 1 && session_.stats().hits == 1, "virtual trigger press fires and hits");
+  ensure(session_.stats().shots == 1 && session_.stats().hits == 1, "shallow virtual trigger press fires and hits");
   for (int i = 0; i < 10; ++i) pump();
   ensure(session_.stats().shots == 1, "holding virtual trigger does not repeat");
   SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
@@ -1985,6 +2051,12 @@ void App::smokeStep() {
     config_.curveStrength = 0.75f;
     rawStick_ = {0.55f, 0};
     screenshot_ = data_ / "15-resized-settings.bmp";
+  }
+  if (frame_ == 25) {
+    screen_ = Screen::ConfirmQuit;
+    selection_ = 0;
+    quitSelected_ = false;
+    screenshot_ = data_ / "41-quit-confirmation.bmp";
   }
   if (frame_ == 26) running_ = false;
 }
