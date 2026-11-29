@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
+#include <numeric>
 #include <sstream>
 
 namespace joy {
@@ -339,10 +340,13 @@ bool appendRecord(const std::filesystem::path &path, const Record &r) {
   if (isTracking(r.mode)) {
     const auto &t = r.tracking;
     f << (r.mode == Mode::GlideTrack ? "GLIDE_TRACK" : "STRAFE_RECOVER") << ',' << std::setprecision(12) << r.seconds << ',' << t.secondsOnTarget << ','
-      << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget << '\n';
-    return bool(f);
+      << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget;
+  } else {
+    f << modeName(r.mode) << ',' << r.hits << ',' << r.shots << ',' << std::setprecision(12) << r.seconds;
   }
-  f << modeName(r.mode) << ',' << r.hits << ',' << r.shots << ',' << std::setprecision(12) << r.seconds << '\n';
+  if (r.completedAt > 0) f << ',' << r.completedAt;
+  f << '\n';
+  f.close();
   return bool(f);
 }
 std::vector<Record> loadRecords(const std::filesystem::path &path) {
@@ -363,14 +367,29 @@ std::vector<Record> loadRecords(const std::filesystem::path &path) {
           !valid(t.turnSeconds, r.seconds) || !valid(t.turnSecondsOnTarget, std::min(t.turnSeconds, t.secondsOnTarget)))
         continue;
       r.mode = mode == "GLIDE_TRACK" ? Mode::GlideTrack : Mode::StrafeRecover;
-      result.push_back(r);
-      continue;
+    } else {
+      if (!(s >> r.hits >> r.shots >> r.seconds)) continue;
+      if ((mode != "GRIDSHOT" && mode != "SIXSHOT") || r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
+      r.mode = mode == "GRIDSHOT" ? Mode::Gridshot : Mode::Sixshot;
     }
-    if (!(s >> r.hits >> r.shots >> r.seconds)) continue;
-    if ((mode != "GRIDSHOT" && mode != "SIXSHOT") || r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
-    r.mode = mode == "GRIDSHOT" ? Mode::Gridshot : Mode::Sixshot;
+    std::int64_t timestamp = 0;
+    if (s >> timestamp && timestamp > 0) r.completedAt = timestamp;
     result.push_back(r);
   }
   return result;
+}
+void RoundHistory::rebuildOrder() {
+  leaderboard.resize(records.size());
+  std::iota(leaderboard.begin(), leaderboard.end(), size_t{0});
+  std::sort(leaderboard.begin(), leaderboard.end(), [&](size_t lhs, size_t rhs) {
+    const auto &left = records[lhs], &right = records[rhs];
+    if (left.score() != right.score()) return left.score() > right.score();
+    if (left.completedAt != right.completedAt) return left.completedAt > right.completedAt;
+    return lhs > rhs;
+  });
+  timeline.clear();
+  for (size_t i = 0; i < records.size(); ++i)
+    if (records[i].completedAt > 0) timeline.push_back(i);
+  std::stable_sort(timeline.begin(), timeline.end(), [&](size_t lhs, size_t rhs) { return records[lhs].completedAt < records[rhs].completedAt; });
 }
 }  // namespace joy

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -31,6 +32,15 @@ std::string speedNumber(float value) {
   if (std::abs(value) < 0.05f) value = 0;
   return (value > 0 ? "+" : "") + number(value, 1);
 }
+std::int64_t currentTimestamp() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+std::string formatTimestamp(std::int64_t timestamp) {
+  if (timestamp <= 0) return "--";
+  const auto epoch = static_cast<std::time_t>(timestamp);
+  std::tm local{};
+  char text[20];
+  if (localtime_s(&local, &epoch) != 0 || std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local) == 0) return "--";
+  return text;
+}
 float axis(Sint16 value) { return value < 0 ? value / 32768.0f : value / 32767.0f; }
 std::filesystem::path utf8Path(const char *value) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(value))); }
 enum class Screen { Home, Settings, Countdown, Playing, Paused, Results };
@@ -40,6 +50,10 @@ constexpr float mouseHeadingY = settingTop + mouseCpiSetting * settingStep + 3;
 constexpr float settingRowY(int index) { return settingTop + index * settingStep + (index >= mouseCpiSetting ? 23 : 0); }
 constexpr std::array homeModes = {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover};
 constexpr int homeSettings = static_cast<int>(homeModes.size()), homeQuit = homeSettings + 1;
+constexpr size_t historyRowsPerPage = 8;
+constexpr float historyLeft = 456, historyRight = 1208;
+constexpr float pagerTop = 558, pagerWidth = 132, pagerHeight = 38, nextPageX = historyRight - pagerWidth;
+constexpr float resultActionsY = 618;
 struct ModeCard {
   float x, y, width;
 };
@@ -47,11 +61,11 @@ constexpr float cardHeight = 136;
 constexpr ModeCard modeCard(int index) { return {index % 2 == 0 ? 72.0f : 650.0f, index < 2 ? 208.0f : 364.0f, index % 2 == 0 ? 550.0f : 558.0f}; }
 struct Input {
   bool up{}, down{}, left{}, right{}, confirm{}, back{}, restart{}, fire{}, click{}, fineAdjust{};
-  float mouseX{}, mouseY{}, deltaX{}, deltaY{};
+  float mouseX{}, mouseY{}, deltaX{}, deltaY{}, wheelY{};
 };
 class App {
  public:
-  App(const std::filesystem::path &data, bool smoke, bool profile = false) : data_(data), smoke_(smoke), profile_(profile) {}
+  App(const std::filesystem::path &data, bool smoke, bool profile) : data_(data), historyPath_(data / "history.csv"), smoke_(smoke), profile_(profile) {}
   ~App() {
     if (pad_) SDL_CloseGamepad(pad_);
     if (audio_) SDL_DestroyAudioStream(audio_);
@@ -73,6 +87,12 @@ class App {
   void drawCrosshair(float x, float y, bool feedback = true);
   void drawPause();
   void drawResults();
+  void drawHistory();
+  void drawScoreGraph();
+  const RoundHistory &roundHistory() const { return histories_[static_cast<size_t>(session_.mode())]; }
+  size_t historyPageCount() const { return std::max(size_t{1}, (roundHistory().records.size() + historyRowsPerPage - 1) / historyRowsPerPage); }
+  void loadHistory();
+  void turnHistoryPage(int direction);
   void beginRound(Mode mode);
   void pause(const std::string &reason);
   void resume();
@@ -96,9 +116,10 @@ class App {
   void verifyAppearance();
   void verifyMouseSettings();
   void verifyTracking();
+  void verifyHistory();
   int profile();
   bool inside(float x, float y, float w, float h) const { return mouse_.x >= x && mouse_.x < x + w && mouse_.y >= y && mouse_.y < y + h; }
-  std::filesystem::path data_;
+  std::filesystem::path data_, historyPath_;
   bool smoke_{}, profile_{}, running_ = true, pausedCountdown_ = false, focused_ = true;
   TriggerLatch trigger_;
   SDL_Window *window_{};
@@ -109,7 +130,8 @@ class App {
   Session session_;
   Camera camera_;
   Vec2 angularVelocity_{};
-  std::vector<Record> records_;
+  std::array<RoundHistory, homeModes.size()> histories_;
+  size_t historyPage_ = 0;
   Screen screen_ = Screen::Home;
   Screen settingsReturn_ = Screen::Home;
   int selection_ = 0, frame_ = 0, smokeShots_ = 0;
@@ -118,9 +140,14 @@ class App {
   std::string padName_ = "No controller connected", pauseReason_, notice_;
   std::filesystem::path screenshot_;
 };
+void App::loadHistory() {
+  histories_ = {};
+  for (const auto &record : loadRecords(historyPath_)) histories_[static_cast<size_t>(record.mode)].records.push_back(record);
+  for (auto &history : histories_) history.rebuildOrder();
+}
 void App::init() {
   config_ = loadConfig(data_ / "settings.ini");
-  records_ = loadRecords(data_ / "history.csv");
+  loadHistory();
   window_ = SDL_CreateWindow(appName, config_.resolutionWidth, config_.resolutionHeight, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (!window_) throw std::runtime_error(SDL_GetError());
   SDL_SetWindowMinimumSize(window_, 960, 540);
@@ -149,6 +176,7 @@ void App::init() {
     verifyAppearance();
     verifyMouseSettings();
     verifyTracking();
+    verifyHistory();
   }
   SDL_Log("App initialized; settings: %s", data_.string().c_str());
 }
@@ -293,6 +321,8 @@ Input App::input() {
     } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
       in.deltaX += e.motion.xrel;
       in.deltaY += e.motion.yrel;
+    } else if (e.type == SDL_EVENT_MOUSE_WHEEL && screen_ == Screen::Results) {
+      in.wheelY += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
     } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
       in.click = true;
       in.fire = true;
@@ -392,13 +422,15 @@ void App::finish() {
   screen_ = Screen::Results;
   angularVelocity_ = {};
   selection_ = 0;
+  historyPage_ = 0;
   setCapture();
   const auto &s = session_.stats();
-  Record record{session_.mode(), s.hits, s.shots, s.elapsed, s.tracking};
-  if (!appendRecord(data_ / "history.csv", record))
-    notice_ = "Could not save result";
-  else
-    records_.push_back(record);
+  const Record record{session_.mode(), s.hits, s.shots, s.elapsed, s.tracking, currentTimestamp()};
+  notice_.clear();
+  if (!appendRecord(historyPath_, record)) notice_ = "Could not save this round to history.csv.";
+  auto &history = histories_[static_cast<size_t>(record.mode)];
+  history.records.push_back(record);
+  history.rebuildOrder();
   if (isTracking(session_.mode())) {
     SDL_Log(
         "Round finished: %s; onTargetSeconds=%.3f; trackingRate=%.2f%%; "
@@ -407,6 +439,10 @@ void App::finish() {
   } else {
     SDL_Log("Round finished: %s; hits=%d; shots=%d; activeSeconds=%.3f", modeName(session_.mode()), s.hits, s.shots, s.elapsed);
   }
+}
+void App::turnHistoryPage(int direction) {
+  if (direction < 0 && historyPage_ > 0) --historyPage_;
+  if (direction > 0 && historyPage_ + 1 < historyPageCount()) ++historyPage_;
 }
 void App::sound(bool hit) {
   if (!audio_ || config_.volume <= 0) return;
@@ -534,11 +570,13 @@ void App::handleClick(Input &in) {
         in.confirm = true;
       }
   } else if (screen_ == Screen::Results) {
-    if (inside(72, 568, 270, 56)) {
+    if (inside(historyLeft, pagerTop, pagerWidth, pagerHeight)) turnHistoryPage(-1);
+    if (inside(nextPageX, pagerTop, pagerWidth, pagerHeight)) turnHistoryPage(1);
+    if (inside(72, resultActionsY, 270, 54)) {
       selection_ = 0;
       in.confirm = true;
     }
-    if (inside(366, 568, 240, 56)) {
+    if (inside(366, resultActionsY, 240, 54)) {
       selection_ = 1;
       in.confirm = true;
     }
@@ -628,7 +666,8 @@ void App::update(Input &in, double seconds) {
       }
     }
   } else if (screen_ == Screen::Results) {
-    if (in.left || in.right || nav) selection_ = 1 - selection_;
+    if (nav) selection_ = 1 - selection_;
+    turnHistoryPage((in.right || in.wheelY < 0 ? 1 : 0) - (in.left || in.wheelY > 0 ? 1 : 0));
     if (in.restart || (in.confirm && selection_ == 0))
       beginRound(session_.mode());
     else if (in.back || (in.confirm && selection_ == 1)) {
@@ -863,8 +902,8 @@ void App::drawResults() {
   auto &r = *renderer_;
   backdrop();
   header("ROUND COMPLETE");
-  r.text(72, 125, "Good work. Go again?", 46);
-  r.text(74, 195, std::string(modeName(session_.mode())) + " / " + number(session_.stats().elapsed) + " SECONDS", 18, teal);
+  r.text(72, 121, modeName(session_.mode()), 34);
+  r.text(74, 166, number(session_.stats().elapsed) + " SECOND ROUND", 16, teal);
   const auto &s = session_.stats();
   const bool tracking = isTracking(session_.mode());
   const auto &t = s.tracking;
@@ -875,25 +914,109 @@ void App::drawResults() {
   const std::array labels = tracking ? std::array{"TRACKING RATE", "TIME ON TARGET", "LONGEST STREAK", "AFTER TURN / 0.5 S"}
                                      : std::array{"TARGETS HIT", "ACCURACY", "HITS / SECOND", "SHOTS FIRED"};
   const int cards = session_.mode() == Mode::GlideTrack ? 3 : 4;
-  const float step = 1158.0f / cards;
   for (int i = 0; i < cards; ++i) {
-    const float x = 72 + i * step;
-    r.rect(x, 270, step - 22, 142, {0.055f, 0.09f, 0.115f});
-    r.text(x + 24, 286, values[i], 45, i == 0 ? teal : white);
-    r.text(x + 24, 369, labels[i], 13, muted);
+    const float x = 72 + (i % 2) * 180.0f, y = 204 + (i / 2) * 82.0f;
+    r.rect(x, y, 172, 74, {0.055f, 0.09f, 0.115f});
+    r.text(x + 12, y + 6, values[i], 30, i == 0 ? teal : white);
+    r.text(x + 12, y + 48, labels[i], 12, muted);
   }
-  r.text(72, 452, "RECENT ROUNDS", 13, muted);
-  int shown = 0;
-  for (auto it = records_.rbegin(); it != records_.rend() && shown < 3; ++it) {
-    if (tracking ? it->mode != session_.mode() : isTracking(it->mode)) continue;
-    const std::string score = tracking ? number(it->tracking.rate(it->seconds), 1) + "% ON TARGET"
-                                       : std::string(modeName(it->mode)) + "   " + number(it->hits) + " / " + number(it->shots);
-    r.text(72 + shown * 385.0f, 485, score + "   " + number(it->seconds) + "s", 18, muted);
-    ++shown;
+  drawScoreGraph();
+  drawHistory();
+  button(0, 72, resultActionsY, 270, "A / R   Train again", selection_ == 0);
+  button(1, 366, resultActionsY, 240, "B   Main menu", selection_ == 1);
+  r.text(72, 686, notice_.empty() ? "Saved locally." : notice_, 13, notice_.empty() ? muted : orange);
+}
+void App::drawScoreGraph() {
+  auto &r = *renderer_;
+  const auto &history = roundHistory();
+  const auto &timeline = history.timeline;
+  constexpr float left = 122, right = 408, top = 424, bottom = 552;
+  r.rect(72, 380, 352, 216, {0.045f, 0.075f, 0.095f});
+  r.text(88, 393, "SCORE OVER TIME", 17);
+  if (timeline.empty()) {
+    r.text(88, 451, "Dated rounds will appear here.", 13, muted);
+    return;
   }
-  button(0, 72, 568, 270, "A / R   Train again", selection_ == 0);
-  button(1, 366, 568, 240, "B   Main menu", selection_ == 1);
-  r.text(72, 662, notice_.empty() ? "Saved locally." : notice_, 15, muted);
+  const bool tracking = isTracking(session_.mode());
+  const char *unit = tracking ? "ON TARGET (%)" : "HITS";
+  r.text(right - r.textWidth(unit, 11), 397, unit, 11, muted);
+  const double maximum = tracking ? 100.0 : std::max(1.0, history.records[history.leaderboard.front()].score());
+  for (int i = 0; i <= 2; ++i) {
+    const float y = top + i * (bottom - top) / 2;
+    r.line(left, y, right, y, 1, {0.15f, 0.22f, 0.27f});
+    const double tick = maximum * (2 - i) / 2;
+    const auto label = number(tick, tick == std::floor(tick) ? 0 : 1);
+    r.text(left - r.textWidth(label, 11) - 8, y - 5, label, 11, muted);
+  }
+  const auto first = history.records[timeline.front()].completedAt;
+  const auto last = history.records[timeline.back()].completedAt;
+  const auto startLabel = formatTimestamp(first), endLabel = formatTimestamp(last);
+  r.text(left, bottom + 14, startLabel, 11, muted);
+  if (last != first) r.text(right - r.textWidth(endLabel, 11), bottom + 14, endLabel, 11, muted);
+  Vec2 previous{};
+  const size_t samples = std::min<size_t>(timeline.size(), 256);
+  for (size_t i = 0; i < samples; ++i) {
+    const size_t position = samples == 1 ? 0 : i * (timeline.size() - 1) / (samples - 1);
+    const auto &record = history.records[timeline[position]];
+    const double progress = last != first  ? static_cast<double>(record.completedAt - first) / (last - first)
+                            : samples == 1 ? 0.5
+                                           : static_cast<double>(i) / (samples - 1);
+    const float x = left + static_cast<float>(progress) * (right - left);
+    const float y = bottom - static_cast<float>(std::clamp(record.score() / maximum, 0.0, 1.0)) * (bottom - top);
+    if (i > 0) r.line(previous.x, previous.y, x, y, 2, teal);
+    if (samples <= 16 || i + 1 == samples) r.rect(x - 2, y - 2, 4, 4, teal);
+    previous = {x, y};
+  }
+}
+void App::drawHistory() {
+  auto &r = *renderer_;
+  const auto &history = roundHistory();
+  const auto &records = history.records;
+  r.text(historyLeft, 129, "LEADERBOARD", 22);
+  const std::string total = std::to_string(records.size()) + (records.size() == 1 ? " round" : " rounds");
+  r.text(historyRight - r.textWidth(total, 14), 135, total, 14, muted);
+  const bool tracking = isTracking(session_.mode()), strafe = session_.mode() == Mode::StrafeRecover;
+  constexpr std::array columns = {472.0f, 525.0f, 731.0f, 826.0f, 924.0f, 1018.0f, 1122.0f};
+  const auto headings = tracking ? std::array{"RANK", "PLAYED (LOCAL)", "RATE", "ON TARGET", "STREAK", strafe ? "AFTER TURN" : "", "DURATION"}
+                                 : std::array{"RANK", "PLAYED (LOCAL)", "HITS", "SHOTS", "ACCURACY", "HITS / SEC", "DURATION"};
+  for (size_t col = 0; col < columns.size(); ++col) r.text(columns[col], 177, headings[col], 13, muted);
+  if (records.empty()) r.text(historyLeft, 222, "No completed rounds yet.", 16, muted);
+  const size_t first = historyPage_ * historyRowsPerPage;
+  for (size_t row = 0; row < historyRowsPerPage && first + row < records.size(); ++row) {
+    const size_t index = history.leaderboard[first + row];
+    const auto &record = records[index];
+    const auto &t = record.tracking;
+    const std::string rank = std::to_string(first + row + 1), played = formatTimestamp(record.completedAt), duration = number(record.seconds, 1) + " s";
+    const auto values = tracking ? std::array{rank,
+                                              played,
+                                              number(record.score(), 1) + "%",
+                                              number(t.secondsOnTarget, 2) + " s",
+                                              number(t.longestStreak, 2) + " s",
+                                              strafe ? (t.turnSeconds > 0 ? number(t.turnRate(), 1) + "%" : "--") : std::string{},
+                                              duration}
+                                 : std::array{rank,
+                                              played,
+                                              std::to_string(record.hits),
+                                              std::to_string(record.shots),
+                                              number(record.shots ? 100.0 * record.hits / record.shots : 0, 1) + "%",
+                                              number(record.hits / record.seconds, 2),
+                                              duration};
+    const float y = 202 + static_cast<float>(row) * 41;
+    const bool newest = index + 1 == records.size();
+    r.rect(historyLeft, y, historyRight - historyLeft, 37, newest ? Color{0.09f, 0.16f, 0.18f} : Color{0.045f, 0.075f, 0.095f});
+    if (newest) r.rect(historyLeft, y, 3, 37, teal);
+    for (size_t col = 0; col < columns.size(); ++col) r.text(columns[col], y + 8, values[col], 16, newest && col == 0 ? teal : white);
+  }
+  if (historyPageCount() > 1) {
+    auto pager = [&](float x, const char *label, bool available) {
+      r.rect(x, pagerTop, pagerWidth, pagerHeight, {0.06f, 0.10f, 0.13f});
+      r.centered(x + pagerWidth / 2, pagerTop + 9, label, 15, available ? white : muted);
+    };
+    pager(historyLeft, "< Previous", historyPage_ > 0);
+    pager(nextPageX, "Next >", historyPage_ + 1 < historyPageCount());
+    r.centered((historyLeft + historyRight) / 2, pagerTop + 2, "Page " + std::to_string(historyPage_ + 1) + " / " + std::to_string(historyPageCount()), 16);
+    r.centered((historyLeft + historyRight) / 2, pagerTop + 23, "LEFT / RIGHT or scroll to page", 12, muted);
+  }
 }
 void App::draw(bool capturePresentation) {
   // Fullscreen follows physical desktop pixels, including monitor/DPI changes.
@@ -929,7 +1052,7 @@ void App::draw(bool capturePresentation) {
       drawResults();
       break;
   }
-  if (!notice_.empty()) {
+  if (!notice_.empty() && screen_ != Screen::Results) {
     r.rect(0, 115, 1280, 36, {0.08f, 0.04f, 0.02f, 0.95f});
     r.centered(640, 121, notice_, 16, orange);
   }
@@ -1701,7 +1824,7 @@ void App::verifyTracking() {
   snapshot("37-strafe-recover.bmp");
   update(neutral, 15);
   ensure(screen_ == Screen::Results && session_.stats().tracking.turnSeconds > 0, "Strafe Recover displays completed results with turn data");
-  const auto saved = loadRecords(data_ / "history.csv");
+  const auto saved = loadRecords(historyPath_);
   ensure(!saved.empty() && saved.back().mode == Mode::StrafeRecover && saved.back().seconds == 15 && saved.back().tracking.secondsOnTarget > 0,
          "tracking results persist with fractional score");
   snapshot("38-tracking-results.bmp");
@@ -1715,6 +1838,104 @@ void App::verifyTracking() {
       "TRACKING PASS: keyboard/mouse/gamepad selection, trigger-free score, "
       "pause, restart, GPU HUD and results, local "
       "history");
+}
+void App::verifyHistory() {
+  auto ensure = [](bool ok, const char *description) {
+    if (!ok) throw std::runtime_error(std::string("History check: ") + description);
+  };
+  const auto fixture = data_ / ("history-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(fixture);
+  const auto historyFile = fixture / "history.csv";
+  const auto now = currentTimestamp();
+  constexpr std::array hitsByRound = {4, 9, 6, 12, 17, 10, 16, 14, 20, 19, 14, 23, 17, 20, 24, 21, 25};
+  for (size_t i = 0; i < hitsByRound.size(); ++i) {
+    const int hits = hitsByRound[i];
+    const auto completedAt = now - static_cast<std::int64_t>(hitsByRound.size() - i) * 10800;
+    ensure(appendRecord(historyFile, {Mode::Gridshot, hits, hits + 2, 60, {}, completedAt}), "seed dated clicking history");
+  }
+  ensure(appendRecord(historyFile, {Mode::Sixshot, 4, 5, 15, {}, now}) && appendRecord(historyFile, {Mode::GlideTrack, 0, 0, 60, {32, 7, 0, 0}, now}) &&
+             appendRecord(historyFile, {Mode::StrafeRecover, 0, 0, 60, {36.5, 8, 20, 11}, now}),
+         "seed dated history from the other three drills");
+
+  const auto originalHistoryPath = historyPath_;
+  auto originalHistories = std::move(histories_);
+  const Config original = config_;
+  Config preview = config_;
+  preview.resolutionWidth = 1280;
+  preview.resolutionHeight = 720;
+  preview.fullscreen = false;
+  preview.duration = 60;
+  changeDisplay(preview);
+  historyPath_ = historyFile;
+  loadHistory();
+  session_.reset(Mode::Sixshot, config_);
+  ensure(roundHistory().records.size() == 1 && roundHistory().records.front().hits == 4, "Sixshot excludes Gridshot and tracking rounds");
+  session_.reset(Mode::GlideTrack, config_);
+  ensure(roundHistory().records.size() == 1 && roundHistory().records.front().tracking.secondsOnTarget == 32, "Glide Track has its own history");
+  session_.reset(Mode::StrafeRecover, config_);
+  ensure(roundHistory().records.size() == 1 && roundHistory().records.front().tracking.turnRate() == 55, "Strafe Recover has its own history and turn scores");
+  beginRound(Mode::Gridshot);
+  session_.start();
+  for (int i = 0; i < 26; ++i) ensure(session_.shoot(normalized(session_.targets().front().position)), "seed the current round's hits");
+  session_.shoot({0, -1, 0});
+  session_.shoot({0, -1, 0});
+  session_.tick(60);
+  finish();
+  ensure(historyPage_ == 0 && historyPageCount() == 3 && roundHistory().records.size() == 18 && roundHistory().leaderboard.front() == 17 &&
+             roundHistory().timeline.front() == 0 && roundHistory().timeline.back() == 17,
+         "the new round opens the top ranks and extends the dated history");
+  const auto completedAt = roundHistory().records.back().completedAt;
+  ensure(completedAt >= now && formatTimestamp(completedAt).size() == 19, "the finished round has a complete local date and time");
+  loadHistory();
+  ensure(roundHistory().records.size() == 18 && roundHistory().records.back().completedAt == completedAt && roundHistory().records.back().seconds == 60,
+         "all Gridshot rounds and the completion timestamp remain after reloading the CSV");
+
+  screenshot_ = data_ / "40-gridshot-history-720p.bmp";
+  for (int attempt = 0; attempt < 10 && !screenshot_.empty(); ++attempt) {
+    draw();
+    if (!screenshot_.empty()) SDL_Delay(10);
+  }
+  ensure(screenshot_.empty(), "capture the paginated results on the GPU");
+  Input controls{};
+  controls.right = true;
+  update(controls, 0);
+  ensure(historyPage_ == 1 && selection_ == 0, "right pages through history and preserves the selected action");
+  controls = {};
+  controls.click = true;
+  mouse_ = {nextPageX + 10, pagerTop + 10};
+  update(controls, 0);
+  update(controls, 0);
+  ensure(historyPage_ == 2, "mouse Next reaches the last ranked page and stops at the boundary");
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = 1;
+  ensure(SDL_PushEvent(&wheel), "queue a wheel event");
+  auto scrolled = input();
+  update(scrolled, 0);
+  ensure(historyPage_ == 1, "scrolling up goes to the previous ranked page");
+  controls = {};
+  controls.down = true;
+  update(controls, 0);
+  ensure(selection_ == 1 && historyPage_ == 1, "vertical navigation still selects the main menu action");
+  controls.confirm = true;
+  controls.down = false;
+  update(controls, 0);
+  ensure(screen_ == Screen::Home, "confirm returns to the main menu");
+
+  historyPath_ = fixture;
+  finish();
+  ensure(!notice_.empty() && historyPage_ == 0 && roundHistory().records.size() == 19 && loadRecords(historyFile).size() == 21,
+         "an unwritable history reports failure while keeping the result visible for this session");
+  historyPath_ = originalHistoryPath;
+  histories_ = std::move(originalHistories);
+  notice_.clear();
+  changeDisplay(original);
+  session_.reset(Mode::Gridshot, config_);
+  camera_ = {};
+  screen_ = Screen::Home;
+  selection_ = 0;
+  setCapture();
+  SDL_Log("HISTORY PASS: dated CSV reload, independent ranked drills, time order, paging, save failure, and GPU results screenshot");
 }
 void App::smokeStep() {
   if (frame_ == 3) screenshot_ = data_ / "01-home.bmp";
@@ -1896,10 +2117,11 @@ int main(int argc, char **argv) {
     if (smoke && profile) throw std::runtime_error("Use either --smoke or --profile");
     if (profile && data.empty()) throw std::runtime_error("--profile requires --data-dir to keep diagnostic data separate");
     if (data.empty()) {
-      char *path = SDL_GetPrefPath("Joystick", "Joystick");
+      char *path = SDL_GetPrefPath("", joy::appName);
       if (!path) throw std::runtime_error(SDL_GetError());
       data = joy::utf8Path(path);
       SDL_free(path);
+      if (smoke) data /= "smoke";
     }
     std::filesystem::create_directories(data);
     joy::logFile.open(data / "joystick.log", std::ios::trunc);

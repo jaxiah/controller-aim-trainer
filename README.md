@@ -50,7 +50,9 @@ You can also set `SDL3_DIR` in your environment and put `glslang.exe` on `PATH`.
 | Pause or go back | Menu or B | Esc |
 | Restart | X | R |
 
-Press **Alt+Enter** or **F11** for native-resolution fullscreen. Settings offers 720p, 1080p, and 1440p window sizes. Settings, scores, and F12 screenshots are stored in `%APPDATA%/Joystick/Joystick/`.
+Press **Alt+Enter** or **F11** for native-resolution fullscreen. Settings offers 720p, 1080p, and 1440p window sizes. Settings, scores (`history.csv`), and F12 screenshots are stored in `%APPDATA%/Controller Aim Trainer/`.
+
+After each round, see that drill's leaderboard and score over time. Gridshot and Sixshot rank by targets hit. Tracking drills rank by on-target percentage. The time column shows when each round finished in local time. Browse eight results per page with Left/Right on the controller or keyboard, the mouse wheel, or the page buttons.
 
 ## Development
 

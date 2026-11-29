@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -138,6 +139,13 @@ struct Record {
   int hits{}, shots{};
   double seconds{};
   TrackingStats tracking;
+  std::int64_t completedAt{};
+  double score() const { return isTracking(mode) ? tracking.rate(seconds) : hits; }
+};
+struct RoundHistory {
+  std::vector<Record> records;
+  std::vector<size_t> leaderboard, timeline;
+  void rebuildOrder();
 };
 bool appendRecord(const std::filesystem::path &path, const Record &record);
 std::vector<Record> loadRecords(const std::filesystem::path &path);

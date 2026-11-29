@@ -374,7 +374,8 @@ int main() {
   }
   const auto records = loadRecords(temp / "history.csv");
   check(records.size() == 1 && records[0].hits == 10 && records[0].mode == Mode::Sixshot, "history loads valid records and rejects invalid rows");
-  check(appendRecord(temp / "history.csv", {Mode::GlideTrack, 0, 0, 60, {42, 12, 0, 0}}), "save Glide Track result");
+  constexpr std::int64_t completedAt = 1795920030;
+  check(appendRecord(temp / "history.csv", {Mode::GlideTrack, 0, 0, 60, {42, 12, 0, 0}, completedAt}), "save dated Glide Track result");
   check(appendRecord(temp / "history.csv", {Mode::StrafeRecover, 0, 0, 60, {39.25, 4.5, 20, 11}}), "save Strafe Recover result");
   {
     std::ofstream f(temp / "history.csv", std::ios::app);
@@ -387,6 +388,27 @@ int main() {
   check(near(mixed[1].tracking.rate(60), 70) && near(mixed[2].tracking.turnRate(), 55) && near(mixed[2].tracking.secondsOnTarget, 39.25) &&
             near(mixed[2].tracking.longestStreak, 4.5),
         "tracking history keeps fractional seconds and turn scores");
+  check(mixed[0].completedAt == 0 && mixed[1].completedAt == completedAt && mixed[2].completedAt == 0,
+        "timestamped CSV rows round trip alongside older rows of both kinds");
+  check(appendRecord(temp / "history.csv", {Mode::Gridshot, 7, 8, 60, {}, completedAt + 1}), "save dated clicking result");
+  check(loadRecords(temp / "history.csv").back().completedAt == completedAt + 1, "clicking rows also keep completion times");
+  {
+    std::ofstream f(temp / "history.csv", std::ios::app);
+    f << "GRIDSHOT,8,10,60,invalid\n";
+  }
+  check(loadRecords(temp / "history.csv").back().completedAt == 0, "an invalid timestamp preserves a valid score");
+  RoundHistory history;
+  history.records = {{Mode::Gridshot, 20, 22, 60},
+                     {Mode::Gridshot, 15, 20, 60, {}, completedAt + 10},
+                     {Mode::Gridshot, 20, 23, 60, {}, completedAt + 20},
+                     {Mode::Gridshot, 20, 21, 30, {}, completedAt},
+                     {Mode::Gridshot, 5, 9, 60, {}, completedAt + 20}};
+  history.rebuildOrder();
+  check(history.leaderboard == std::vector<size_t>{2, 3, 0, 1, 4}, "ranking uses hits first and breaks ties by completion time");
+  check(history.timeline == std::vector<size_t>{3, 1, 2, 4}, "the line uses ascending timestamps, stable same-second order and excludes undated rounds");
+  history.records = {{Mode::GlideTrack, 0, 0, 60, {30, 10, 0, 0}}, {Mode::GlideTrack, 0, 0, 30, {21, 6, 0, 0}}};
+  history.rebuildOrder();
+  check(history.leaderboard == std::vector<size_t>{1, 0} && history.timeline.empty(), "tracking ranks by on-target percentage, with no fabricated dates");
   std::filesystem::remove_all(temp);
   std::cout << "PASS: " << checks << " behavior checks\n";
 }
