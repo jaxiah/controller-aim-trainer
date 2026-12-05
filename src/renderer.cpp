@@ -270,6 +270,11 @@ void Renderer::begin() {
 void Renderer::worldQuad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color) {
   for (auto p : {a, b, c, a, c, d}) world_.push_back(vertex(p, color));
 }
+void Renderer::worldLineXY(Vec3 start, Vec3 end, float width, Color color) {
+  const Vec3 delta = end - start;
+  const Vec3 side = normalized({-delta.y, delta.x, 0}) * (width / 2);
+  worldQuad(start - side, end - side, end + side, start + side, color);
+}
 void Renderer::room() {
   worldQuad({-14, -3.8f, -8}, {14, -3.8f, -8}, {14, -3.8f, 18}, {-14, -3.8f, 18}, {0.055f, 0.075f, 0.09f});
   worldQuad({-14, -3.8f, 16}, {14, -3.8f, 16}, {14, 7, 16}, {-14, 7, 16}, {0.075f, 0.10f, 0.12f});

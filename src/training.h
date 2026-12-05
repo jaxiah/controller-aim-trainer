@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "snake_route.h"
+
 namespace joy {
 constexpr float pi = 3.14159265358979323846f;
 constexpr float radians(float degrees) { return degrees * pi / 180.0f; }
@@ -37,8 +39,8 @@ Vec2 angularVelocity(Vec2 appliedDegrees, double seconds);
 class TriggerLatch {
  public:
   bool update(float value) {
-    if (value < 0.15f) held_ = false;
-    if (value > 0.25f && !held_) {
+    if (value <= 0.25f) held_ = false;
+    if (value >= 0.30f && !held_) {
       held_ = true;
       return true;
     }
@@ -76,7 +78,7 @@ struct Config {
 };
 Config loadConfig(const std::filesystem::path &path);
 bool saveConfig(const std::filesystem::path &path, const Config &config);
-enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover };
+enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover, Snake, Count };
 const char *modeName(Mode mode);
 constexpr bool isTracking(Mode mode) { return mode == Mode::GlideTrack || mode == Mode::StrafeRecover; }
 enum class Phase { Ready, Running, Paused, Finished };
@@ -120,6 +122,7 @@ class Session {
 
  private:
   Target spawn(int previous = -1);
+  Target snakeTarget(SnakeCell cell) const;
   void nextTrackingLeg(double start, double yaw, int direction);
   Vec3 trackingPosition(double time) const;
   void advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter);
@@ -132,6 +135,8 @@ class Session {
   bool onTarget_{};
   std::mt19937 random_;
   std::vector<Target> targets_;
+  std::vector<SnakeCell> snakeCells_;
+  size_t snakeTail_{};
   Phase phase_ = Phase::Ready;
   Mode mode_ = Mode::Gridshot;
   Stats stats_;

@@ -40,6 +40,7 @@ class Renderer {
   Uint32 renderHeight() const { return height_; }
   void begin();
   void room();
+  void worldLineXY(Vec3 start, Vec3 end, float width, Color color);
   void sphere(Vec3 center, float radius, Color color);
   void rect(float x, float y, float w, float h, Color color);
   void line(float x1, float y1, float x2, float y2, float width, Color color);

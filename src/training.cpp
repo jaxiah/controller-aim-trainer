@@ -187,6 +187,10 @@ const char *modeName(Mode mode) {
       return "GLIDE TRACK";
     case Mode::StrafeRecover:
       return "STRAFE RECOVER";
+    case Mode::Snake:
+      return "SNAKE";
+    case Mode::Count:
+      break;
   }
   return "UNKNOWN";
 }
@@ -218,8 +222,15 @@ void Session::reset(Mode mode, const Config &config) {
   stats_ = {};
   phase_ = Phase::Ready;
   targets_.clear();
+  snakeCells_.clear();
   streak_ = 0;
   onTarget_ = false;
+  if (mode_ == Mode::Snake) {
+    snakeCells_ = buildSnakeRoute(random_, c.duration).cells;
+    snakeTail_ = 0;
+    for (int i = 0; i < snakeLength; ++i) targets_.push_back(snakeTarget(snakeCells_[i]));
+    return;
+  }
   if (isTracking(mode_)) {
     pitchPeriod_ = std::uniform_real_distribution<double>(5, 8)(random_);
     nextTrackingLeg(0, 0, std::bernoulli_distribution{}(random_) ? 1 : -1);
@@ -280,6 +291,10 @@ Target Session::spawn(int previous) {
 void Session::start() {
   if (phase_ == Phase::Ready) phase_ = Phase::Running;
 }
+Target Session::snakeTarget(SnakeCell cell) const {
+  constexpr float spacing = 0.78f;
+  return {{(cell % snakeColumns - (snakeColumns - 1) * 0.5f) * spacing, (cell / snakeColumns - (snakeRows - 1) * 0.5f) * spacing, 12}, 0.17f * scale_, cell};
+}
 void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter) {
   constexpr double sampleInterval = 1.0 / 240;
   auto &tracking = stats_.tracking;
@@ -326,6 +341,16 @@ void Session::resume() {
 bool Session::shoot(Vec3 direction) {
   if (phase_ != Phase::Running || isTracking(mode_)) return false;
   ++stats_.shots;
+  if (mode_ == Mode::Snake) {
+    const auto &tail = targets_.front();
+    if (!rayHitsSphere({}, direction, tail.position, tail.radius)) return false;
+    ++stats_.hits;
+    snakeTail_ = (snakeTail_ + 1) % snakeCells_.size();
+    const auto next = (snakeTail_ + snakeLength - 1) % snakeCells_.size();
+    std::rotate(targets_.begin(), targets_.begin() + 1, targets_.end());
+    targets_.back() = snakeTarget(snakeCells_[next]);
+    return true;
+  }
   for (auto &target : targets_) {
     if (rayHitsSphere({}, direction, target.position, target.radius)) {
       ++stats_.hits;
@@ -369,8 +394,15 @@ std::vector<Record> loadRecords(const std::filesystem::path &path) {
       r.mode = mode == "GLIDE_TRACK" ? Mode::GlideTrack : Mode::StrafeRecover;
     } else {
       if (!(s >> r.hits >> r.shots >> r.seconds)) continue;
-      if ((mode != "GRIDSHOT" && mode != "SIXSHOT") || r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
-      r.mode = mode == "GRIDSHOT" ? Mode::Gridshot : Mode::Sixshot;
+      if (r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
+      if (mode == "GRIDSHOT")
+        r.mode = Mode::Gridshot;
+      else if (mode == "SIXSHOT")
+        r.mode = Mode::Sixshot;
+      else if (mode == "SNAKE")
+        r.mode = Mode::Snake;
+      else
+        continue;
     }
     std::int64_t timestamp = 0;
     if (s >> timestamp && timestamp > 0) r.completedAt = timestamp;

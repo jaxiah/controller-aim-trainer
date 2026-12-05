@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(SDL3 3.2 CONFIG REQUIRED)
 find_program(GLSLANG NAMES glslang glslangValidator REQUIRED)
 
-add_library(training src/training.cpp)
+add_library(training src/training.cpp src/snake_route.cpp)
 target_include_directories(training PUBLIC src)
 if(MSVC)
   target_compile_options(training PUBLIC /W4 /permissive- /utf-8 /EHsc)
