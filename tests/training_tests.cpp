@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <set>
@@ -222,14 +223,16 @@ void verifySnakeSession() {
   std::mt19937 seed(654);
   const auto route = buildSnakeRoute(seed, config.duration).cells;
   Session game(654);
-  game.reset(Mode::Snake, config);
+  Session large(654);
+  game.reset(Mode::SmallSnake, config);
+  large.reset(Mode::LargeSnake, config);
   const auto &targets = game.targets();
   const auto requireWindow = [&](const std::vector<SnakeCell> &cells, size_t position) {
-    check(targets.size() == 8, "Snake always has eight targets");
+    check(targets.size() == snakeLength && large.targets().size() == snakeLength, "both Snake drills always have eight targets");
     for (size_t i = 0; i < targets.size(); ++i) {
       const auto &target = targets[i];
       const auto expected = cells[(position + i) % cells.size()];
-      check(target.cell == expected, "every snake target matches its exact location in the pre-generated route");
+      check(target.cell == expected && large.targets()[i].cell == expected, "both Snake drills follow the same pre-generated route");
       check(near(target.position.x, (expected % 9 - 4) * 0.78) && near(target.position.y, (expected / 9 - 2) * 0.78) && near(target.position.z, 12) &&
                 near(target.radius, 0.255),
             "Snake maps the full grid to the configured target plane and radius");
@@ -263,48 +266,132 @@ void verifySnakeSession() {
 
   requireWindow(route, 0);
   game.tick(10);
+  large.tick(10);
   check(game.phase() == Phase::Ready && !game.shoot(targets.front().position) && game.stats().elapsed == 0 && game.stats().shots == 0,
         "countdown prevents elapsed time and shooting");
+  check(large.phase() == Phase::Ready && !large.shoot(large.targets().front().position) && large.stats().elapsed == 0 && large.stats().shots == 0,
+        "Large Snake also keeps its clock and shooting disabled during countdown");
   game.start();
+  large.start();
   game.tick(1);
+  large.tick(1);
   requireWindow(route, 0);
   for (size_t i = 1; i < targets.size(); ++i) {
-    check(!game.shoot(targets[i].position), "aiming at a body target is one miss");
+    check(!game.shoot(targets[i].position) && !large.shoot(large.targets()[i].position), "aiming at a body target is one miss in either drill");
     requireWindow(route, 0);
   }
   check(!game.shoot({0, 0, -1}) && game.stats().shots == 8 && game.stats().hits == 0, "a blank shot and seven body shots only count as misses");
+  check(!large.shoot({0, 0, -1}) && large.stats().shots == 8 && large.stats().hits == 0, "Large Snake also counts a blank shot and seven body shots as misses");
   game.pause();
+  large.pause();
   game.tick(3);
+  large.tick(3);
   check(game.phase() == Phase::Paused && game.stats().elapsed == 1 && !game.shoot(targets.front().position) && game.stats().shots == 8,
         "paused Snake prevents elapsed time and shooting");
+  check(large.phase() == Phase::Paused && large.stats().elapsed == 1 && !large.shoot(large.targets().front().position) && large.stats().shots == 8,
+        "paused Large Snake also prevents elapsed time and shooting");
   requireWindow(route, 0);
   game.resume();
+  large.resume();
   for (size_t i = 0; i < 2 * route.size() + 1; ++i) {
     checkGeometry();
     const auto before = targets;
-    check(game.shoot(before.front().position), "a Snake tail can be hit at every step including two route seams");
+    check(game.shoot(before.front().position) && large.shoot(large.targets().front().position),
+          "both tails can be hit at every step including two route seams");
     requireWindow(route, i + 1);
     for (size_t j = 0; j + 1 < targets.size(); ++j)
       check(targets[j].cell == before[j + 1].cell, "each hit preserves the seven other spheres and moves the tail forward exactly once");
     const auto oldHead = before.back().cell, newHead = targets.back().cell;
     check(std::abs(oldHead % 9 - newHead % 9) + std::abs(oldHead / 9 - newHead / 9) == 1, "new head is adjacent to the old head");
     check(game.stats().hits == static_cast<int>(i) + 1 && game.stats().shots == static_cast<int>(i) + 9, "each Snake tail hit scores exactly once");
+    check(large.stats().hits == game.stats().hits && large.stats().shots == game.stats().shots, "both Snake drills count the same hits and shots");
   }
   const double focal = 1 / std::tan(radians(config.fov) / 2);
   check(focal * (4 * 0.78 + 0.255) / (12 - 0.255) < 1 && focal * (16.0 / 9) * (2 * 0.78 + 0.255) / (12 - 0.255) < 1,
         "even the outermost corner of the entire training grid fits at maximum diameter and minimum FOV");
   game.tick(100);
+  large.tick(100);
   check(game.phase() == Phase::Finished && game.stats().elapsed == 15 && !game.shoot(targets.front().position), "Snake stops at the configured elapsed time");
+  check(large.phase() == Phase::Finished && large.stats().elapsed == game.stats().elapsed && !large.shoot(large.targets().front().position),
+        "Large Snake stops at the same elapsed time");
   requireWindow(route, 2 * route.size() + 1);
 
   const auto restartedRoute = buildSnakeRoute(seed, config.duration).cells;
-  game.reset(Mode::Snake, config);
+  game.reset(Mode::SmallSnake, config);
+  large.reset(Mode::LargeSnake, config);
   requireWindow(restartedRoute, 0);
   check(game.phase() == Phase::Ready && game.stats().hits == 0 && game.stats().shots == 0 && game.stats().elapsed == 0,
         "restarting Snake generates the next seeded route without consuming RNG while shooting");
+  check(large.phase() == Phase::Ready && large.stats().hits == 0 && large.stats().shots == 0 && large.stats().elapsed == 0,
+        "restarting Large Snake also clears the clock and score");
   config.targetScale = 0.5f;
-  game.reset(Mode::Snake, config);
+  game.reset(Mode::SmallSnake, config);
   for (const auto &target : targets) check(near(target.radius, 0.085), "Snake uses the minimum configured target diameter too");
+}
+
+void verifyLargeSnakeGeometry() {
+  constexpr int cellCount = snakeColumns * snakeRows;
+  constexpr double aspect = 16.0 / 9;
+  constexpr float floorY = -3.8f;
+  Config config;
+  for (const float scale : {0.5f, 1.0f, 1.5f}) {
+    config.targetScale = scale;
+    std::array<std::optional<Target>, cellCount> cells;
+    Session gridshot(654);
+    gridshot.reset(Mode::Gridshot, config);
+    const float gridshotRadius = gridshot.targets().front().radius;
+    for (unsigned seed = 654; seed < 658; ++seed) {
+      Session large(seed);
+      Session small(seed);
+      large.reset(Mode::LargeSnake, config);
+      small.reset(Mode::SmallSnake, config);
+      large.start();
+      small.start();
+      for (int step = 0; step < snakeStepsPerSecond * config.duration; ++step) {
+        const auto target = large.targets().front();
+        cells.at(target.cell) = target;
+        const auto smallTarget = small.targets().front();
+        check(smallTarget.cell == target.cell && near(smallTarget.position.x, (target.cell % snakeColumns - 4) * 0.78) &&
+                  near(smallTarget.position.y, (target.cell / snakeColumns - 2) * 0.78) && near(smallTarget.position.z, 12) &&
+                  near(smallTarget.radius, 0.17 * scale),
+              "Small Snake preserves the previous grid and radius at all three scales");
+        check(large.shoot(target.position) && small.shoot(smallTarget.position), "both tails are hittable when gathering grid positions");
+      }
+      if (std::all_of(cells.begin(), cells.end(), [](const auto &target) { return target.has_value(); })) break;
+    }
+    double minWorldGap = std::numeric_limits<double>::infinity(), minAngularGap = minWorldGap, minFloorGap = minWorldGap;
+    double maxRequiredFov = 0;
+    const auto angularRadius = [](const Target &target) { return std::asin(target.radius / std::sqrt(dot(target.position, target.position))); };
+    for (int i = 0; i < cellCount; ++i) {
+      check(cells[i].has_value(), "actual Large Snake routes reach each logical cell");
+      const auto &[center, radius, cell] = *cells[i];
+      check(radius == gridshotRadius && near(radius, 0.48 * scale), "Large Snake uses Gridshot's radius at each target scale");
+      check(cell == i && near(center.x, (cell % snakeColumns - 4) * 1.65) && near(center.y, (cell / snakeColumns - 2) * 1.60 + 0.20) && near(center.z, 12),
+            "Large Snake maps each cell to its prescribed wider grid on the existing target plane");
+      if (scale != 1.5f) continue;
+      minFloorGap = std::min(minFloorGap, static_cast<double>(center.y - radius - floorY));
+      const auto requiredHalfAngle = [&](double axis) { return std::atan2(axis, center.z) + std::asin(radius / std::hypot(axis, center.z)); };
+      const double halfHorizontal = requiredHalfAngle(std::abs(center.x));
+      const double halfVertical = requiredHalfAngle(std::abs(center.y));
+      maxRequiredFov = std::max(maxRequiredFov, 2 * std::max(halfHorizontal, std::atan(aspect * std::tan(halfVertical))) / radians(1));
+      for (int j = 0; j < i; ++j) {
+        const auto &other = *cells[j];
+        const auto separation = center - other.position;
+        const double worldGap = std::sqrt(dot(separation, separation)) - radius - other.radius;
+        const double angle = std::acos(std::clamp(dot(normalized(center), normalized(other.position)), -1.0f, 1.0f));
+        const double angularGap = (angle - angularRadius(*cells[i]) - angularRadius(other)) / radians(1);
+        minWorldGap = std::min(minWorldGap, worldGap);
+        minAngularGap = std::min(minAngularGap, angularGap);
+      }
+    }
+    if (scale == 1.5f) {
+      check(minWorldGap > 0 && minAngularGap > 0, "all 990 Large Snake cell pairs have disjoint spheres and view silhouettes at maximum size");
+      check(minFloorGap > 0, "every maximum-size Large Snake sphere clears the room floor");
+      check(maxRequiredFov < config.fov, "the default 16:9 view fully contains all 45 maximum-size Large Snake spheres");
+      std::cout << std::fixed << std::setprecision(3) << "LARGE SNAKE GEOMETRY: 45 cells, 990 pairs; minimum world gap=" << minWorldGap
+                << "; angular gap=" << minAngularGap << " deg; floor clearance=" << minFloorGap << "; required horizontal FOV=" << maxRequiredFov << " deg\n";
+    }
+  }
 }
 
 int main(int argc, char **argv) {
@@ -320,6 +407,7 @@ int main(int argc, char **argv) {
     verifySnakeRoute(fallback.cells, seconds);
   }
   verifySnakeSession();
+  verifyLargeSnakeGeometry();
   validateCurves();
   TriggerLatch trigger;
   check(!trigger.update(0), "released trigger does not fire");
@@ -629,23 +717,52 @@ int main(int argc, char **argv) {
   history.records = {{Mode::GlideTrack, 0, 0, 60, {30, 10, 0, 0}}, {Mode::GlideTrack, 0, 0, 30, {21, 6, 0, 0}}};
   history.rebuildOrder();
   check(history.leaderboard == std::vector<size_t>{1, 0} && history.timeline.empty(), "tracking ranks by on-target percentage, with no fabricated dates");
-  check(appendRecord(temp / "history.csv", {Mode::Snake, 12, 13, 15, {}, completedAt + 2}) &&
-            appendRecord(temp / "history.csv", {Mode::Snake, 8, 8, 60, {}, completedAt + 3}),
-        "save two Snake scores with timestamps and shooting stats");
+  const auto historyPath = temp / "history.csv";
+  {
+    std::ofstream f(historyPath, std::ios::app);
+    f << "SNAKE,12,13,15,1795920032\n";
+  }
+  const auto readCsv = [&] {
+    std::ifstream f(historyPath, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+  };
+  const auto legacyCsv = readCsv();
+  check(appendRecord(historyPath, {Mode::SmallSnake, 8, 8, 60, {}, completedAt + 3}) &&
+            appendRecord(historyPath, {Mode::LargeSnake, 14, 17, 30, {}, completedAt + 4}) &&
+            appendRecord(historyPath, {Mode::LargeSnake, 0, 4, 15, {}, completedAt + 5}),
+        "append new Small Snake and Large Snake records to the old CSV");
+  const auto updatedCsv = readCsv();
+  check(updatedCsv.starts_with(legacyCsv) && updatedCsv.find("SNAKE,8,8,60,1795920033", legacyCsv.size()) != std::string::npos &&
+            updatedCsv.find("LARGE_SNAKE,14,17,30,1795920034", legacyCsv.size()) != std::string::npos,
+        "the existing CSV stays intact and the two new records use their expected IDs");
   std::array<RoundHistory, static_cast<size_t>(Mode::Count)> perMode;
-  for (const auto &record : loadRecords(temp / "history.csv")) perMode[static_cast<size_t>(record.mode)].records.push_back(record);
+  for (const auto &record : loadRecords(historyPath)) perMode[static_cast<size_t>(record.mode)].records.push_back(record);
   for (const auto mode : {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover}) {
     const auto &modeRecords = perMode[static_cast<size_t>(mode)].records;
     check(!modeRecords.empty() && std::all_of(modeRecords.begin(), modeRecords.end(), [mode](const auto &record) { return record.mode == mode; }),
           "mixed Snake CSV preserves each legacy mode's own record");
   }
-  auto &snakeHistory = perMode[static_cast<size_t>(Mode::Snake)];
-  snakeHistory.rebuildOrder();
-  check(snakeHistory.records.size() == 2 && snakeHistory.leaderboard == std::vector<size_t>{0, 1}, "Snake ranks by hits ahead of accuracy or recency");
-  const auto &snakeScore = snakeHistory.records.front();
-  check(snakeScore.mode == Mode::Snake && snakeScore.hits == 12 && snakeScore.shots == 13 && snakeScore.seconds == 15 &&
-            snakeScore.completedAt == completedAt + 2 && millisecondsPerHit(snakeScore.seconds, snakeScore.hits) == 1250 && !millisecondsPerHit(15, 0),
-        "Snake round trips the click-mode CSV and keeps the same ms/hit and zero-hit rules");
+  auto &smallHistory = perMode[static_cast<size_t>(Mode::SmallSnake)];
+  auto &largeHistory = perMode[static_cast<size_t>(Mode::LargeSnake)];
+  smallHistory.rebuildOrder();
+  largeHistory.rebuildOrder();
+  const auto checkScore = [&](const Record &score, Mode mode, int hits, int shots, double seconds, std::int64_t timestamp) {
+    check(score.mode == mode && score.hits == hits && score.shots == shots && score.seconds == seconds && score.completedAt == timestamp,
+          "reloaded Snake rows keep their mode and all clicking score fields");
+  };
+  check(smallHistory.records.size() == 2 && largeHistory.records.size() == 2, "legacy Snake and new Small Snake stay separate from both Large Snake scores");
+  check(smallHistory.leaderboard == std::vector<size_t>{0, 1} && largeHistory.leaderboard == std::vector<size_t>{0, 1},
+        "both Snake modes rank by hits ahead of accuracy or recency");
+  checkScore(smallHistory.records[0], Mode::SmallSnake, 12, 13, 15, completedAt + 2);
+  checkScore(smallHistory.records[1], Mode::SmallSnake, 8, 8, 60, completedAt + 3);
+  checkScore(largeHistory.records[0], Mode::LargeSnake, 14, 17, 30, completedAt + 4);
+  checkScore(largeHistory.records[1], Mode::LargeSnake, 0, 4, 15, completedAt + 5);
+  const auto &smallScore = smallHistory.records.front();
+  const auto &largeScore = largeHistory.records.front();
+  const auto &zeroScore = largeHistory.records.back();
+  check(millisecondsPerHit(smallScore.seconds, smallScore.hits) == 1250 &&
+            near(millisecondsPerHit(largeScore.seconds, largeScore.hits).value_or(0), 30000.0 / 14) && !millisecondsPerHit(zeroScore.seconds, zeroScore.hits),
+        "both Snake histories use the same ms/hit calculation including no value at zero hits");
   std::filesystem::remove_all(temp);
   std::cout << "PASS: " << checks << " behavior checks\n";
 }

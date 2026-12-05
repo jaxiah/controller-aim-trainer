@@ -2,7 +2,7 @@
 
 **Practice flicks and tracking with the controller you already use.**
 
-A lightweight Windows aim trainer with five drills, adjustable stick response, and local scores. You can also play with a mouse.
+A lightweight Windows aim trainer with six drills, adjustable stick response, and local scores. You can also play with a mouse.
 
 ![Scripted gameplay showing Gridshot, Sixshot, Glide Track, and Strafe Recover](media/gameplay.webp)
 
@@ -17,7 +17,7 @@ A lightweight Windows aim trainer with five drills, adjustable stick response, a
 - Set field of view, target size, and round length, and choose one of three crosshairs. Practice without aim assist, see actual camera speed while you aim, and review scores locally.
 - Set mouse CPI and cm/360 at the bottom of Settings. Defaults are 400 CPI and 40 cm/360. Use Left and Right to adjust, or hold Shift for finer steps.
 
-## Five drills
+## Six drills
 
 | Drill | What you practice |
 | --- | --- |
@@ -25,9 +25,10 @@ A lightweight Windows aim trainer with five drills, adjustable stick response, a
 | **Sixshot** | Land precise shots on six small targets. |
 | **Glide Track** | Stay on a small target as it glides sideways and changes height. |
 | **Strafe Recover** | Follow fast left-right reversals and recover when you lose the target. |
-| **Snake** | Make short aim corrections as you follow the highlighted tail around the grid. |
+| **Small Snake** | Follow the highlighted tail with short aim corrections between small targets. |
+| **Large Snake** | Follow the highlighted tail between Gridshot-sized targets on a wider grid. |
 
-Targets respawn on hit in Gridshot and Sixshot. In Snake, hit the highlighted tail to move the eight-ball snake one step along its hidden route. A body hit counts as a miss. The snake waits for a tail hit before moving. In the tracking drills, keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
+Targets respawn on hit in Gridshot and Sixshot. In both Snake drills, hit the highlighted tail to move the eight-ball snake one step along its hidden route. A body hit counts as a miss. The snake waits for a tail hit before moving. In the tracking drills, keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
 
 ## Build and play
 
@@ -47,7 +48,7 @@ You can also set `SDL3_DIR` in your environment and put `glslang.exe` on `PATH`.
 | Navigate | D-pad or left stick | Arrow keys or click |
 | Select | A | Enter or Space |
 | Aim | Right stick | Mouse |
-| Shoot in Gridshot, Sixshot, or Snake | RT | Left click |
+| Shoot in Gridshot, Sixshot, Small Snake, or Large Snake | RT | Left click |
 | Pause or go back | Menu or B | Esc |
 | Restart | X | R |
 
@@ -55,7 +56,7 @@ RT fires once when it reaches 30% travel. Release it to 25% or less to fire agai
 
 Press **Alt+Enter** or **F11** for native-resolution fullscreen. Settings offers 720p, 1080p, and 1440p window sizes. The app restores your preferred window size when you leave fullscreen. Settings, scores (`history.csv`), and F12 screenshots are stored in `%APPDATA%/Controller Aim Trainer/`.
 
-After each round, see that drill's leaderboard and score over time. Gridshot, Sixshot, and Snake rank by targets hit and report `ms/hit`, the active training time divided by hits. Tracking drills rank by on-target percentage. Strafe Recover also shows how much of the first half-second after each reversal you spent on target. The time column shows when each round finished in local time. Browse eight results per page with Left/Right on the controller or keyboard, the mouse wheel, or the page buttons.
+After each round, see that drill's leaderboard and score over time. Gridshot, Sixshot, and both Snake drills rank by targets hit and report `ms/hit`, the active training time divided by hits. Previous Snake scores appear on the Small Snake leaderboard. Tracking drills rank by on-target percentage. Strafe Recover also shows how much of the first half-second after each reversal you spent on target. The time column shows when each round finished in local time. Browse eight results per page with Left/Right on the controller or keyboard, the mouse wheel, or the page buttons.
 
 ## Development
 

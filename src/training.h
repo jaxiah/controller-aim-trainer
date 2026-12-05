@@ -78,9 +78,10 @@ struct Config {
 };
 Config loadConfig(const std::filesystem::path &path);
 bool saveConfig(const std::filesystem::path &path, const Config &config);
-enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover, Snake, Count };
+enum class Mode { Gridshot, Sixshot, GlideTrack, StrafeRecover, SmallSnake, LargeSnake, Count };
 const char *modeName(Mode mode);
 constexpr bool isTracking(Mode mode) { return mode == Mode::GlideTrack || mode == Mode::StrafeRecover; }
+constexpr bool isSnake(Mode mode) { return mode == Mode::SmallSnake || mode == Mode::LargeSnake; }
 enum class Phase { Ready, Running, Paused, Finished };
 struct Target {
   Vec3 position;

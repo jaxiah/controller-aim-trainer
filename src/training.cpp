@@ -7,6 +7,31 @@
 #include <sstream>
 
 namespace joy {
+namespace {
+constexpr float largeTargetRadius = 0.48f;
+constexpr float smallTargetRadius = 0.17f;
+
+constexpr const char *recordModeId(Mode mode) {
+  switch (mode) {
+    case Mode::Gridshot:
+      return "GRIDSHOT";
+    case Mode::Sixshot:
+      return "SIXSHOT";
+    case Mode::GlideTrack:
+      return "GLIDE_TRACK";
+    case Mode::StrafeRecover:
+      return "STRAFE_RECOVER";
+    case Mode::SmallSnake:
+      return "SNAKE";
+    case Mode::LargeSnake:
+      return "LARGE_SNAKE";
+    case Mode::Count:
+      break;
+  }
+  return "UNKNOWN";
+}
+}  // namespace
+
 Vec2 linearStick(Vec2 raw, float deadzone) {
   if (!std::isfinite(raw.x) || !std::isfinite(raw.y)) return {};
   deadzone = std::clamp(deadzone, 0.0f, 0.95f);
@@ -187,8 +212,10 @@ const char *modeName(Mode mode) {
       return "GLIDE TRACK";
     case Mode::StrafeRecover:
       return "STRAFE RECOVER";
-    case Mode::Snake:
-      return "SNAKE";
+    case Mode::SmallSnake:
+      return "SMALL SNAKE";
+    case Mode::LargeSnake:
+      return "LARGE SNAKE";
     case Mode::Count:
       break;
   }
@@ -225,7 +252,7 @@ void Session::reset(Mode mode, const Config &config) {
   snakeCells_.clear();
   streak_ = 0;
   onTarget_ = false;
-  if (mode_ == Mode::Snake) {
+  if (isSnake(mode_)) {
     snakeCells_ = buildSnakeRoute(random_, c.duration).cells;
     snakeTail_ = 0;
     for (int i = 0; i < snakeLength; ++i) targets_.push_back(snakeTarget(snakeCells_[i]));
@@ -286,14 +313,21 @@ Target Session::spawn(int previous) {
   }
   const int cell = free[std::uniform_int_distribution<int>(0, static_cast<int>(free.size()) - 1)(random_)];
   const float stepX = mode_ == Mode::Gridshot ? 1.8f : 1.0f, stepY = mode_ == Mode::Gridshot ? 1.55f : 1.15f;
-  return {{(cell % cols - (cols - 1) * 0.5f) * stepX, (cell / cols - (rows - 1) * 0.5f) * stepY, 12}, (mode_ == Mode::Gridshot ? 0.48f : 0.17f) * scale_, cell};
+  const float radius = mode_ == Mode::Gridshot ? largeTargetRadius : smallTargetRadius;
+  return {{(cell % cols - (cols - 1) * 0.5f) * stepX, (cell / cols - (rows - 1) * 0.5f) * stepY, 12}, radius * scale_, cell};
 }
 void Session::start() {
   if (phase_ == Phase::Ready) phase_ = Phase::Running;
 }
 Target Session::snakeTarget(SnakeCell cell) const {
-  constexpr float spacing = 0.78f;
-  return {{(cell % snakeColumns - (snakeColumns - 1) * 0.5f) * spacing, (cell / snakeColumns - (snakeRows - 1) * 0.5f) * spacing, 12}, 0.17f * scale_, cell};
+  const bool large = mode_ == Mode::LargeSnake;
+  const float stepX = large ? 1.65f : 0.78f;
+  const float stepY = large ? 1.60f : 0.78f;
+  const float centerY = large ? 0.20f : 0.0f;
+  const float radius = large ? largeTargetRadius : smallTargetRadius;
+  const float x = (cell % snakeColumns - (snakeColumns - 1) * 0.5f) * stepX;
+  const float y = (cell / snakeColumns - (snakeRows - 1) * 0.5f) * stepY;
+  return {{x, y + centerY, 12}, radius * scale_, cell};
 }
 void Session::advanceTracking(double end, double frameSeconds, Vec3 aimBefore, Vec3 aimAfter) {
   constexpr double sampleInterval = 1.0 / 240;
@@ -341,7 +375,7 @@ void Session::resume() {
 bool Session::shoot(Vec3 direction) {
   if (phase_ != Phase::Running || isTracking(mode_)) return false;
   ++stats_.shots;
-  if (mode_ == Mode::Snake) {
+  if (isSnake(mode_)) {
     const auto &tail = targets_.front();
     if (!rayHitsSphere({}, direction, tail.position, tail.radius)) return false;
     ++stats_.hits;
@@ -362,12 +396,12 @@ bool Session::shoot(Vec3 direction) {
 }
 bool appendRecord(const std::filesystem::path &path, const Record &r) {
   std::ofstream f(path, std::ios::app);
+  f << recordModeId(r.mode) << ',';
   if (isTracking(r.mode)) {
     const auto &t = r.tracking;
-    f << (r.mode == Mode::GlideTrack ? "GLIDE_TRACK" : "STRAFE_RECOVER") << ',' << std::setprecision(12) << r.seconds << ',' << t.secondsOnTarget << ','
-      << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget;
+    f << std::setprecision(12) << r.seconds << ',' << t.secondsOnTarget << ',' << t.longestStreak << ',' << t.turnSeconds << ',' << t.turnSecondsOnTarget;
   } else {
-    f << modeName(r.mode) << ',' << r.hits << ',' << r.shots << ',' << std::setprecision(12) << r.seconds;
+    f << r.hits << ',' << r.shots << ',' << std::setprecision(12) << r.seconds;
   }
   if (r.completedAt > 0) f << ',' << r.completedAt;
   f << '\n';
@@ -384,25 +418,20 @@ std::vector<Record> loadRecords(const std::filesystem::path &path) {
     std::string mode;
     Record r{};
     if (!(s >> mode)) continue;
-    if (mode == "GLIDE_TRACK" || mode == "STRAFE_RECOVER") {
+    constexpr std::array modes{Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover, Mode::SmallSnake, Mode::LargeSnake};
+    const auto match = std::find_if(modes.begin(), modes.end(), [&mode](Mode candidate) { return mode == recordModeId(candidate); });
+    if (match == modes.end()) continue;
+    r.mode = *match;
+    if (isTracking(r.mode)) {
       auto &t = r.tracking;
       if (!(s >> r.seconds >> t.secondsOnTarget >> t.longestStreak >> t.turnSeconds >> t.turnSecondsOnTarget)) continue;
       const auto valid = [](double value, double maximum) { return std::isfinite(value) && value >= 0 && value <= maximum; };
       if (!std::isfinite(r.seconds) || r.seconds <= 0 || !valid(t.secondsOnTarget, r.seconds) || !valid(t.longestStreak, t.secondsOnTarget) ||
           !valid(t.turnSeconds, r.seconds) || !valid(t.turnSecondsOnTarget, std::min(t.turnSeconds, t.secondsOnTarget)))
         continue;
-      r.mode = mode == "GLIDE_TRACK" ? Mode::GlideTrack : Mode::StrafeRecover;
     } else {
       if (!(s >> r.hits >> r.shots >> r.seconds)) continue;
       if (r.hits < 0 || r.shots < r.hits || !std::isfinite(r.seconds) || r.seconds <= 0) continue;
-      if (mode == "GRIDSHOT")
-        r.mode = Mode::Gridshot;
-      else if (mode == "SIXSHOT")
-        r.mode = Mode::Sixshot;
-      else if (mode == "SNAKE")
-        r.mode = Mode::Snake;
-      else
-        continue;
     }
     std::int64_t timestamp = 0;
     if (s >> timestamp && timestamp > 0) r.completedAt = timestamp;

@@ -52,10 +52,10 @@ constexpr int mouseCpiSetting = 14, mouseSensitivitySetting = 15, settingCount =
 constexpr float settingTop = 152, settingStep = 25, settingHeight = 23;
 constexpr float mouseHeadingY = settingTop + mouseCpiSetting * settingStep + 3;
 constexpr float settingRowY(int index) { return settingTop + index * settingStep + (index >= mouseCpiSetting ? 23 : 0); }
-constexpr std::array homeModes = {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover, Mode::Snake};
+constexpr std::array homeModes = {Mode::Gridshot, Mode::Sixshot, Mode::GlideTrack, Mode::StrafeRecover, Mode::SmallSnake, Mode::LargeSnake};
 constexpr int homeSettings = static_cast<int>(homeModes.size()), homeQuit = homeSettings + 1;
-constexpr int homeSnake = 4;
-constexpr std::array homeRowStarts{0, 2, homeSnake, homeSettings, homeQuit + 1};
+constexpr int homeSmallSnake = 4, homeLargeSnake = homeSmallSnake + 1;
+constexpr std::array homeRowStarts{0, 2, homeSmallSnake, homeSettings, homeQuit + 1};
 constexpr float homeButtonsY = 575, homeSettingsX = 72, homeSettingsWidth = 240, homeQuitX = 334, homeQuitWidth = 160;
 constexpr float quitCancelX = 458, quitExitX = 660, quitButtonY = 355, quitButtonWidth = 162;
 constexpr size_t historyRowsPerPage = 8;
@@ -731,10 +731,11 @@ void App::drawHome() {
   backdrop();
   header();
   r.text(72, 119, "Choose a drill", 48);
-  constexpr std::array labels = {"CLICKING / SPEED", "CLICKING / PRECISION", "TRACKING / SMOOTHNESS", "TRACKING / REACTIVITY", "CLICKING / MICRO-CORRECTIONS"};
-  constexpr std::array descriptions = {"Switch quickly between large targets.", "Aim precisely at six small targets.",
-                                       "Stay on a target that glides and rises.", "Stay with a target as it changes direction.",
-                                       "Follow the snake by shooting its highlighted tail."};
+  constexpr std::array labels = {"CLICKING / SPEED",      "CLICKING / PRECISION",         "TRACKING / SMOOTHNESS",
+                                 "TRACKING / REACTIVITY", "CLICKING / MICRO-CORRECTIONS", "CLICKING / LARGE TARGETS"};
+  constexpr std::array descriptions = {"Switch quickly between large targets.",       "Aim precisely at six small targets.",
+                                       "Stay on a target that glides and rises.",     "Stay with a target as it changes direction.",
+                                       "Follow the tail with small aim corrections.", "Follow the highlighted tail on a wider grid."};
   for (int i = 0; i < homeSettings; ++i) {
     const auto [x, y, w] = modeCard(i);
     const Color accent = i % 2 == 0 ? teal : orange;
@@ -892,7 +893,7 @@ void App::drawHUD() {
   r.rect(32, 574, 352, 74, {0.018f, 0.03f, 0.04f, 0.88f});
   r.text(48, 582, "CAMERA SPEED / deg/s", 12, muted);
   r.text(48, 608, "H " + speedNumber(angularVelocity_.x) + "    V " + speedNumber(angularVelocity_.y), 20, teal);
-  if (session_.mode() == Mode::Snake) r.centered(640, 620, "Shoot the highlighted tail", 18, white);
+  if (isSnake(session_.mode())) r.centered(640, 620, "Shoot the highlighted tail", 18, white);
   r.text(32, 669,
          tracking ? "Keep the crosshair on the target     MENU / ESC  Pause     X / "
                     "R  Restart"
@@ -1074,7 +1075,7 @@ void App::draw(bool capturePresentation) {
     targetColor = screen_ == Screen::Playing && session_.onTarget() ? Color{0.6f, 1, 0.88f} : Color{0.19f, 0.72f, 0.61f};
   }
   const auto &targets = session_.targets();
-  if (session_.mode() == Mode::Snake) {
+  if (isSnake(session_.mode())) {
     constexpr std::array<Color, snakeLength> tailToHead{{
         {1.000f, 0.510f, 0.551f},  // Highlighted red tail.
         {0.886f, 0.461f, 0.177f},
@@ -1471,24 +1472,26 @@ void App::verifyInput() {
     ensure(SDL_SetJoystickVirtualButton(virtualJoystick, button, false), "release virtual gamepad button");
     pump();
   };
-  screen_ = Screen::Home;
-  selection_ = 0;
-  setCapture();
-  tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-  tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-  tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-  tap(SDL_GAMEPAD_BUTTON_SOUTH);
-  ensure(screen_ == Screen::Countdown && session_.mode() == Mode::Snake, "gamepad selects Snake from the single-card row");
-  pump(3);
-  const auto snakeTail = session_.targets().front().position;
-  camera_.yaw = std::atan2(snakeTail.x, snakeTail.z);
-  camera_.pitch = std::atan2(snakeTail.y, std::hypot(snakeTail.x, snakeTail.z));
-  ensure(SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, shallowPress), "press virtual trigger for Snake");
-  pump();
-  ensure(session_.stats().hits == 1 && session_.stats().shots == 1, "virtual RT hits the Snake tail and advances it");
-  ensure(SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768), "release virtual trigger after Snake");
-  pump();
-  SDL_Log("SNAKE GAMEPAD PASS: D-pad/A entry and RT tail hit");
+  for (const auto mode : {Mode::SmallSnake, Mode::LargeSnake}) {
+    screen_ = Screen::Home;
+    selection_ = 0;
+    setCapture();
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    if (mode == Mode::LargeSnake) tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    ensure(screen_ == Screen::Countdown && session_.mode() == mode, "gamepad selects each Snake card with D-pad and A");
+    pump(3);
+    const auto snakeTail = session_.targets().front().position;
+    camera_.yaw = std::atan2(snakeTail.x, snakeTail.z);
+    camera_.pitch = std::atan2(snakeTail.y, std::hypot(snakeTail.x, snakeTail.z));
+    ensure(SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, shallowPress), "press virtual trigger for Snake");
+    pump();
+    ensure(session_.stats().hits == 1 && session_.stats().shots == 1, "virtual RT hits the Snake tail and advances it");
+    ensure(SDL_SetJoystickVirtualAxis(virtualJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768), "release virtual trigger after Snake");
+    pump();
+  }
+  SDL_Log("SNAKE GAMEPAD PASS: D-pad/A entry and RT tail hit in both modes");
   screen_ = Screen::Home;
   selection_ = 0;
   setCapture();
@@ -2076,8 +2079,8 @@ void App::verifySnake() {
   test.fullscreen = false;
   test.resolutionWidth = 1280;
   test.resolutionHeight = 720;
-  test.fov = 60;
-  test.targetScale = 1.5f;
+  test.fov = Config{}.fov;
+  test.targetScale = Config{}.targetScale;
   test.duration = 15;
   changeDisplay(test);
   ensure(renderer_->renderWidth() == 1280 && renderer_->renderHeight() == 720, "use a 720p window for Snake evidence");
@@ -2090,14 +2093,19 @@ void App::verifySnake() {
   session_ = Session(654);
   historyPath_ = fixture / "history.csv";
   ensure(appendRecord(historyPath_, {Mode::Gridshot, 22, 32, 15, {}, currentTimestamp() - 60}), "set up a separate Gridshot history record");
-  ensure(appendRecord(historyPath_, {Mode::Snake, 3, 5, 15, {}, currentTimestamp() - 30}), "set up an earlier Snake score");
+  {
+    std::ofstream legacy(historyPath_, std::ios::app);
+    legacy << "SNAKE,3,5,15," << currentTimestamp() - 30 << '\n';
+    ensure(static_cast<bool>(legacy), "set up an earlier Snake score with the legacy CSV ID");
+  }
+  ensure(appendRecord(historyPath_, {Mode::LargeSnake, 4, 6, 15, {}, currentTimestamp() - 20}), "set up a separate earlier Large Snake score");
   loadHistory();
 
   const auto process = [&](SDL_Event event) {
     ensure(SDL_PushEvent(&event), "queue SDL event");
     auto controls = input();
     rawStick_ = {};
-    controls.deltaX = controls.deltaY = 0;
+    if (event.type != SDL_EVENT_MOUSE_MOTION) controls.deltaX = controls.deltaY = 0;
     update(controls, 0);
   };
   const auto key = [&](SDL_Keycode code) {
@@ -2113,6 +2121,18 @@ void App::verifySnake() {
     event.button.x = x;
     event.button.y = y;
     process(event);
+  };
+  int windowWidth = 0, windowHeight = 0;
+  ensure(SDL_GetWindowSize(window_, &windowWidth, &windowHeight), "read window coordinates for mouse navigation");
+  const auto clickCard = [&](int index) {
+    const auto card = modeCard(index);
+    click((card.x + card.width / 2) * windowWidth / 1280, (card.y + cardHeight / 2) * windowHeight / 720);
+  };
+  const auto cancelCountdown = [&] {
+    key(SDLK_ESCAPE);
+    key(SDLK_UP);
+    key(SDLK_RETURN);
+    ensure(screen_ == Screen::Home, "cancel a countdown through the pause menu");
   };
   const auto snapshot = [&](const char *filename) {
     screenshot_ = data_ / filename;
@@ -2134,76 +2154,139 @@ void App::verifySnake() {
     return cells;
   };
   const auto aimAt = [&](Vec3 aim) {
-    camera_.yaw = std::atan2(aim.x, aim.z);
-    camera_.pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
+    const float radiansPerCount = radians(config_.mouseDegreesPerCount());
+    SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.xrel = std::round((std::atan2(aim.x, aim.z) - camera_.yaw) / radiansPerCount);
+    motion.motion.yrel = std::round((std::atan2(aim.y, std::hypot(aim.x, aim.z)) - camera_.pitch) / radiansPerCount) * (config_.invertY ? 1 : -1);
+    process(motion);
   };
 
-  key(SDLK_RIGHT);
-  key(SDLK_DOWN);
-  ensure(selection_ < homeSettings && homeModes[selection_] == Mode::StrafeRecover, "navigation keeps the right column across the paired drills");
-  key(SDLK_DOWN);
-  key(SDLK_RIGHT);
-  ensure(selection_ == homeSnake, "horizontal navigation stays on the single Snake card");
-  snapshot("42-snake-home-720p.bmp");
-  key(SDLK_RETURN);
-  ensure(screen_ == Screen::Countdown && session_.mode() == Mode::Snake, "keyboard selects Snake");
-  click();
-  ensure(session_.stats().shots == 0, "Snake countdown blocks mouse shots");
-  key(SDLK_ESCAPE);
-  key(SDLK_UP);
-  key(SDLK_RETURN);
-  ensure(screen_ == Screen::Home, "cancel a Snake countdown through the pause menu");
-  int windowWidth = 0, windowHeight = 0;
-  ensure(SDL_GetWindowSize(window_, &windowWidth, &windowHeight), "read window coordinates for mouse navigation");
-  const auto card = modeCard(homeSnake);
-  click((card.x + card.width / 2) * windowWidth / 1280, (card.y + cardHeight / 2) * windowHeight / 720);
-  ensure(screen_ == Screen::Countdown && session_.mode() == Mode::Snake, "mouse selects Snake from the rendered card");
+  for (int index = 0; index < homeSmallSnake; ++index) {
+    clickCard(index);
+    ensure(screen_ == Screen::Countdown && session_.mode() == homeModes[index], "the original four drill cards still open their rounds");
+    cancelCountdown();
+  }
 
+  struct SnakeCheck {
+    int card;
+    const char *defaultView;
+    const char *afterHit;
+    const char *results;
+    const char *zeroResults;
+  };
+  constexpr std::array checks{
+      SnakeCheck{homeSmallSnake, "43-small-snake-default-720p.bmp", "44-small-snake-after-hit-720p.bmp", "45-small-snake-results-720p.bmp",
+                 "46-small-snake-zero-hit-720p.bmp"},
+      SnakeCheck{homeLargeSnake, "47-large-snake-default-720p.bmp", "48-large-snake-after-hit-720p.bmp", "49-large-snake-results-720p.bmp",
+                 "50-large-snake-zero-hit-720p.bmp"},
+  };
   Input neutral{};
+  for (const auto &check : checks) {
+    const auto mode = homeModes[check.card];
+    if (mode == Mode::LargeSnake) key(SDLK_RIGHT);
+    key(SDLK_DOWN);
+    ensure(selection_ == (mode == Mode::SmallSnake ? 2 : 3), "navigation keeps its column across the paired drills");
+    key(SDLK_DOWN);
+    ensure(selection_ == check.card, "navigation keeps its column into the Snake row");
+    key(SDLK_LEFT);
+    ensure(selection_ != check.card && isSnake(homeModes[selection_]), "left switches to the other Snake card");
+    key(SDLK_RIGHT);
+    ensure(selection_ == check.card, "right switches back to the initial Snake card");
+    if (mode == Mode::LargeSnake) snapshot("42-snake-home-720p.bmp");
+    key(SDLK_RETURN);
+    ensure(screen_ == Screen::Countdown && session_.mode() == mode, "keyboard selects each Snake card");
+    click();
+    ensure(session_.stats().shots == 0, "Snake countdown blocks mouse shots");
+    cancelCountdown();
+
+    session_ = Session(654);
+    clickCard(check.card);
+    ensure(screen_ == Screen::Countdown && session_.mode() == mode, "mouse selects each rendered Snake card");
+    update(neutral, 3);
+    ensure(screen_ == Screen::Playing, "Snake starts when countdown ends");
+    const auto before = body();
+    update(neutral, 0.5);
+    ensure(body() == before && session_.stats().shots == 0, "waiting does not move the snake");
+    snapshot(check.defaultView);
+    aimAt(session_.targets()[0].position);
+    click();
+    const auto after = body();
+    ensure(session_.stats().shots == 1 && session_.stats().hits == 1 && std::equal(before.begin() + 1, before.end(), after.begin()),
+           "mouse hit increments one score and advances the eight-cell body once");
+    camera_ = {};
+    snapshot(check.afterHit);
+    aimAt(session_.targets()[3].position);
+    click();
+    ensure(session_.stats().shots == 2 && session_.stats().hits == 1 && body() == after, "mouse shot at a body sphere records a miss without moving");
+    key(SDLK_ESCAPE);
+    update(neutral, 5);
+    click();
+    ensure(screen_ == Screen::Paused && session_.stats().elapsed == 0.5 && session_.stats().shots == 2 && body() == after,
+           "pause holds the Snake clock and body");
+    key(SDLK_ESCAPE);
+    update(neutral, 15);
+    ensure(
+        screen_ == Screen::Results && session_.stats().accuracy() == 50 && formatMillisecondsPerHit(session_.stats().elapsed, session_.stats().hits) == "15000",
+        "Snake results compute accuracy and ms/hit from the completed round");
+    loadHistory();
+    const auto &history = roundHistory();
+    ensure(history.records.size() == 2 && history.leaderboard.front() == 0 && history.records.front().hits == (mode == Mode::SmallSnake ? 3 : 4),
+           "the earlier score stays on its own Snake leaderboard and ranks above the new one");
+    const auto &saved = history.records.back();
+    ensure(saved.mode == mode && saved.hits == 1 && saved.shots == 2 && saved.seconds == 15, "the result reloads on its own leaderboard with its score intact");
+    snapshot(check.results);
+    key(SDLK_R);
+    ensure(screen_ == Screen::Countdown && session_.mode() == mode && session_.stats().shots == 0 && session_.stats().hits == 0,
+           "restart starts a new round of the same mode and clears the score");
+    update(neutral, 3);
+    const auto restarted = body();
+    aimAt((session_.targets()[0].position + session_.targets()[1].position) * 0.5f);
+    click();
+    ensure(session_.stats().shots == 1 && session_.stats().hits == 0 && body() == restarted,
+           "shooting a connector takes one shot and leaves the snake in place");
+    update(neutral, 15);
+    ensure(screen_ == Screen::Results && formatMillisecondsPerHit(session_.stats().elapsed, 0) == "--" && roundHistory().records.size() == 3,
+           "zero-hit Snake has no ms/hit and is also recorded");
+    snapshot(check.zeroResults);
+    key(SDLK_ESCAPE);
+    ensure(screen_ == Screen::Home, "return to the menu from either Snake result screen");
+  }
+
+  test.fov = 60;
+  test.targetScale = 1.5f;
+  changeDisplay(test);
+  session_ = Session(654);
+  clickCard(homeLargeSnake);
   update(neutral, 3);
-  ensure(screen_ == Screen::Playing, "Snake starts when countdown ends");
-  const auto before = body();
-  update(neutral, 0.5);
-  ensure(body() == before && session_.stats().shots == 0, "waiting does not move the snake");
-  snapshot("43-snake-before-hit-720p.bmp");
-  aimAt(session_.targets()[0].position);
-  click();
-  const auto after = body();
-  ensure(session_.stats().shots == 1 && session_.stats().hits == 1 && std::equal(before.begin() + 1, before.end(), after.begin()),
-         "mouse hit increments one score and advances the eight-cell body once");
+  ensure(screen_ == Screen::Playing && session_.mode() == Mode::LargeSnake && config_.fov == 60 && config_.targetScale == 1.5f,
+         "start Large Snake from the menu at 60 degree FOV and 150 percent target size");
+  const auto fitsView = [&](const Target &target, const Camera &camera) {
+    const float horizontalSlope = std::tan(radians(config_.fov) / 2);
+    const float verticalSlope = horizontalSlope * renderer_->renderHeight() / renderer_->renderWidth();
+    const float depth = dot(target.position, camera.forward());
+    const float x = std::abs(dot(target.position, camera.right()));
+    const float y = std::abs(dot(target.position, camera.up()));
+    return (depth * horizontalSlope - x) / std::hypot(1.0f, horizontalSlope) > target.radius &&
+           (depth * verticalSlope - y) / std::hypot(1.0f, verticalSlope) > target.radius;
+  };
+  for (int i = 0; i < snakeStepsPerSecond * test.duration && fitsView(session_.targets().front(), {}); ++i) {
+    aimAt(session_.targets().front().position);
+    click();
+  }
+  const auto edge = session_.targets().front();
+  ensure(!fitsView(edge, {}), "the seeded Large Snake route reaches an edge tail clipped by the starting view");
   camera_ = {};
-  snapshot("44-snake-after-hit-720p.bmp");
-  camera_ = {radians(-9), radians(6)};
-  snapshot("47-snake-turned-720p.bmp");
-  aimAt(session_.targets()[3].position);
+  snapshot("51-large-snake-edge-start-60deg-150pct-720p.bmp");
+  aimAt(edge.position);
+  ensure(fitsView(edge, camera_) && rayHitsSphere({}, camera_.forward(), edge.position, edge.radius),
+         "ordinary mouse motion brings the entire edge sphere into view and under the crosshair");
+  snapshot("52-large-snake-edge-turned-60deg-150pct-720p.bmp");
+  const int hits = session_.stats().hits;
   click();
-  ensure(session_.stats().shots == 2 && session_.stats().hits == 1 && body() == after, "mouse shot at a body sphere records a miss without moving");
-  key(SDLK_ESCAPE);
-  update(neutral, 5);
-  click();
-  ensure(screen_ == Screen::Paused && session_.stats().elapsed == 0.5 && session_.stats().shots == 2 && body() == after,
-         "pause holds the Snake clock and body");
-  key(SDLK_ESCAPE);
-  update(neutral, 15);
-  const auto saved = loadRecords(historyPath_);
-  ensure(
-      screen_ == Screen::Results && session_.stats().accuracy() == 50 && formatMillisecondsPerHit(session_.stats().elapsed, session_.stats().hits) == "15000",
-      "Snake results compute accuracy and ms/hit from the completed round");
-  ensure(saved.size() == 3 && saved.back().mode == Mode::Snake && saved.back().hits == 1 && saved.back().shots == 2 && saved.back().seconds == 15 &&
-             roundHistory().records.size() == 2 && roundHistory().leaderboard.front() == 0,
-         "Snake result persists and appears below the higher score on its own leaderboard");
-  snapshot("45-snake-results-720p.bmp");
-  key(SDLK_R);
-  ensure(screen_ == Screen::Countdown && session_.stats().shots == 0 && session_.stats().hits == 0, "restart prepares a new Snake round and clears the score");
-  update(neutral, 3);
-  const auto restarted = body();
-  aimAt((session_.targets()[0].position + session_.targets()[1].position) * 0.5f);
-  click();
-  ensure(session_.stats().shots == 1 && session_.stats().hits == 0 && body() == restarted, "shooting a connector takes one shot and leaves the snake in place");
-  update(neutral, 15);
-  ensure(screen_ == Screen::Results && formatMillisecondsPerHit(session_.stats().elapsed, 0) == "--" && roundHistory().records.size() == 3,
-         "zero-hit Snake has no ms/hit and is also recorded");
-  snapshot("46-snake-zero-hit-720p.bmp");
+  ensure(session_.stats().hits == hits + 1 && session_.targets().front().cell != edge.cell, "the mouse shot hits the edge tail and advances the route");
+  SDL_Log("LARGE SNAKE EDGE PASS: 60 degree FOV, 150 percent size; edge cell=%d; full sphere visible after SDL mouse rotation and hit", edge.cell);
 
   historyPath_ = originalHistoryPath;
   histories_ = std::move(originalHistories);
@@ -2214,7 +2297,7 @@ void App::verifySnake() {
   selection_ = 0;
   setCapture();
   SDL_Log(
-      "SNAKE PASS: keyboard/mouse entry, countdown, mouse tail hit, body and connector misses, pause, restart, 720p frames, accuracy, ms/hit, and ranked CSV");
+      "SNAKE PASS: both cards via keyboard and mouse; four original cards via mouse; countdown, tail hits, misses, pause, restart, 720p frames and ranked CSV");
 }
 void App::smokeStep() {
   if (frame_ == 3) screenshot_ = data_ / "01-home.bmp";
