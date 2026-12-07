@@ -120,11 +120,22 @@ SnakeRouteQuality verifySnakeRoute(const std::vector<SnakeCell> &cells, int seco
   };
   SnakeRouteQuality result;
   result.legal = true;
+  int diagonalSteps = 0;
   std::vector<size_t> sharedPrefix(size);
   for (size_t i = 0; i < size; ++i) {
     const auto [dx, dy] = stepAt(i);
-    check(cells[i] < 45 && std::abs(dx) + std::abs(dy) == 1, "Snake steps are orthogonal including the seam");
+    check(cells[i] < 45 && std::max(std::abs(dx), std::abs(dy)) == 1, "Snake only steps to an adjacent cell including the seam");
     for (int offset = 1; offset < 8; ++offset) check(cells[i] != cellAt(i + offset), "Snake cells are unique in every eight-cell window");
+    if (dx != 0 && dy != 0) {
+      ++diagonalSteps;
+      const auto a = cellAt(i);
+      const int otherCornerX = a + dx, otherCornerY = a + 9 * dy;
+      for (int gap = 2; gap <= 6; ++gap) {
+        const auto c = cellAt(i + gap), d = cellAt(i + gap + 1);
+        const bool crossing = (c == otherCornerX && d == otherCornerY) || (c == otherCornerY && d == otherCornerX);
+        check(!crossing, "Snake diagonals do not cross within the visible body, including across the seam");
+      }
+    }
 
     const auto [nx, ny] = stepAt(i + 1);
     const int turn = dx * ny - dy * nx;
@@ -152,7 +163,9 @@ SnakeRouteQuality verifySnakeRoute(const std::vector<SnakeCell> &cells, int seco
   const int turns = result.leftTurns + result.rightTurns;
   check(100 * turns >= 25 * static_cast<int>(size) && 100 * turns <= 65 * static_cast<int>(size), "Snake turn rate is 25% to 65%");
   check(5 * result.leftTurns >= turns && 5 * result.rightTurns >= turns, "both Snake turn directions are at least one fifth of all turns");
-  check(result.longestStraight <= 6 && result.longestTurning <= 5 && !result.repeatedLoop, "Snake limits straight runs, turn streaks and repeated loops");
+  check(diagonalSteps > 0, "every Snake route includes diagonal movement");
+  check(result.longestStraight <= 4, "Snake has at most five balls in any straight run, including across the seam");
+  check(result.longestTurning <= 5 && !result.repeatedLoop, "Snake limits turn streaks and repeated loops");
   return result;
 }
 
@@ -259,7 +272,8 @@ void verifySnakeSession() {
       const auto &previous = targets[i - 1];
       const auto &target = targets[i];
       const float angle = std::acos(dot(normalized(previous.position), normalized(target.position))) / radians(1);
-      check(angle >= 3 && angle <= 5, "Snake step takes a 3 to 5 degree correction from the starting camera");
+      const bool diagonal = previous.cell % 9 != target.cell % 9 && previous.cell / 9 != target.cell / 9;
+      check(diagonal ? (angle >= 4.5 && angle <= 5.5) : (angle >= 3 && angle <= 5), "Small Snake steps remain short aim corrections");
       check(!rayHitsSphere({}, target.position, tail.position, tail.radius), "aiming at a Snake body center never hits the tail at maximum scale");
     }
   };
@@ -302,7 +316,7 @@ void verifySnakeSession() {
     for (size_t j = 0; j + 1 < targets.size(); ++j)
       check(targets[j].cell == before[j + 1].cell, "each hit preserves the seven other spheres and moves the tail forward exactly once");
     const auto oldHead = before.back().cell, newHead = targets.back().cell;
-    check(std::abs(oldHead % 9 - newHead % 9) + std::abs(oldHead / 9 - newHead / 9) == 1, "new head is adjacent to the old head");
+    check(std::max(std::abs(oldHead % 9 - newHead % 9), std::abs(oldHead / 9 - newHead / 9)) == 1, "new head is adjacent to the old head");
     check(game.stats().hits == static_cast<int>(i) + 1 && game.stats().shots == static_cast<int>(i) + 9, "each Snake tail hit scores exactly once");
     check(large.stats().hits == game.stats().hits && large.stats().shots == game.stats().shots, "both Snake drills count the same hits and shots");
   }

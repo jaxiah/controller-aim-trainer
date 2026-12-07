@@ -18,7 +18,7 @@ struct SnakeRoute {
 
 struct SnakeRouteQuality {
   bool legal{};
-  int leftTurns{}, rightTurns{}, longestStraight{}, longestTurning{}, repeatedCellSteps{};
+  int diagonalSteps{}, leftTurns{}, rightTurns{}, longestStraight{}, longestTurning{}, repeatedCellSteps{};
   bool repeatedLoop{};
   bool meetsLimits(std::size_t steps) const;
 };

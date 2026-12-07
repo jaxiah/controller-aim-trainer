@@ -4,9 +4,9 @@
 
 A lightweight Windows aim trainer with six drills, adjustable stick response, and local scores. You can also play with a mouse.
 
-![Scripted gameplay showing Gridshot, Sixshot, Glide Track, and Strafe Recover](media/gameplay.webp)
+![Scripted gameplay showing Gridshot, Sixshot, Glide Track, Strafe Recover, Small Snake, and Large Snake](media/gameplay.webp)
 
-[Download the 16-second gameplay demo (MP4)](media/gameplay.mp4?raw=true) · Captured in the app with scripted inputs.
+[Download the 24-second gameplay demo (MP4)](media/gameplay.mp4?raw=true) · Captured in the app with scripted inputs.
 
 ## Controller settings
 
@@ -28,7 +28,7 @@ A lightweight Windows aim trainer with six drills, adjustable stick response, an
 | **Small Snake** | Follow the highlighted tail with short aim corrections between small targets. |
 | **Large Snake** | Follow the highlighted tail between Gridshot-sized targets on a wider grid. |
 
-Targets respawn on hit in Gridshot and Sixshot. In both Snake drills, hit the highlighted tail to move the eight-ball snake one step along its hidden route. A body hit counts as a miss. The snake waits for a tail hit before moving. In the tracking drills, keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
+Targets respawn on hit in Gridshot and Sixshot. In both Snake drills, hit the highlighted tail to move the eight-ball snake one grid step along its hidden route. The route includes horizontal, vertical, and diagonal steps, with at most five balls in a row in any direction. A body hit counts as a miss. The snake waits for a tail hit before moving. In the tracking drills, keep the crosshair on the ball. It lights up when you're on target, and your score comes from how long you stay there. The default round is 60 seconds.
 
 ## Build and play
 

@@ -12,29 +12,27 @@ constexpr std::array<SnakeCell, snakeLength> sharedBody{36, 27, 18, 9, 10, 1, 2,
 // Each continuation visits distinct cells after the shared body and closes back at
 // its tail. All fragments can therefore be joined at the same ordered snake state.
 constexpr auto fragment0 =
-    std::to_array<SnakeCell>({4, 13, 22, 21, 20, 19, 28, 29, 30, 31, 32, 23, 14, 15, 16, 17, 26, 35, 34, 25, 24, 33, 42, 41, 40, 39, 38, 37});
-constexpr auto fragment1 =
-    std::to_array<SnakeCell>({4, 13, 22, 23, 24, 15, 14, 5, 6, 7, 16, 25, 34, 35, 44, 43, 42, 41, 32, 31, 30, 21, 12, 11, 20, 29, 28, 37});
-constexpr auto fragment2 = std::to_array<SnakeCell>({4, 13, 22, 23, 24, 25, 16, 15, 6, 7, 8, 17, 26, 35, 34, 33, 32, 31, 30, 39, 38, 29, 20, 19, 28, 37});
-constexpr auto fragment3 =
-    std::to_array<SnakeCell>({4, 13, 12, 11, 20, 29, 30, 21, 22, 23, 14, 5, 6, 15, 24, 25, 26, 35, 44, 43, 34, 33, 32, 41, 40, 39, 38, 37});
-constexpr auto fragment4 =
-    std::to_array<SnakeCell>({4, 13, 22, 31, 32, 23, 14, 5, 6, 7, 8, 17, 16, 15, 24, 33, 34, 35, 44, 43, 42, 41, 40, 39, 30, 29, 38, 37});
-constexpr auto fragment5 = std::to_array<SnakeCell>({4, 13, 22, 23, 14, 5, 6, 15, 16, 17, 26, 25, 34, 43, 42, 33, 32, 31, 40, 39, 30, 21, 20, 19, 28, 37});
-constexpr auto fragment6 = std::to_array<SnakeCell>({4, 13, 22, 23, 14, 15, 16, 7, 8, 17, 26, 35, 34, 43, 42, 41, 40, 31, 30, 21, 12, 11, 20, 29, 38, 37});
-constexpr auto fragment7 = std::to_array<SnakeCell>({4, 13, 22, 21, 30, 31, 32, 33, 24, 25, 16, 7, 8, 17, 26, 35, 34, 43, 42, 41, 40, 39, 38, 29, 28, 37});
-constexpr auto fragment8 = std::to_array<SnakeCell>({4, 13, 22, 23, 32, 33, 34, 25, 24, 15, 6, 7, 8, 17, 26, 35, 44, 43, 42, 41, 40, 31, 30, 29, 28, 37});
-constexpr auto marker = std::to_array<SnakeCell>({4, 13, 22, 23, 24, 15, 16, 25, 26, 35, 44, 43, 42, 33, 32, 41, 40, 39, 30, 21, 20, 19, 28, 29, 38, 37});
+    std::to_array<SnakeCell>({11, 12, 22, 13, 23, 33, 34, 24, 14, 6, 7, 8, 16, 15, 25, 17, 26, 35, 43, 42, 41, 40, 30, 20, 19, 29, 39, 38, 37});
+constexpr auto fragment1 = std::to_array<SnakeCell>({13, 22, 23, 24, 25, 15, 5, 6, 7, 16, 26, 34, 42, 33, 32, 41, 31, 21, 11, 20, 30, 40, 39, 29, 19, 28});
+constexpr auto fragment2 = std::to_array<SnakeCell>({4, 5, 13, 12, 22, 14, 15, 16, 25, 33, 34, 35, 44, 43, 42, 32, 31, 41, 40, 39, 30, 21, 11, 20, 29, 38, 37});
+constexpr auto fragment3 = std::to_array<SnakeCell>({12, 22, 31, 23, 15, 16, 6, 7, 8, 17, 26, 25, 34, 43, 33, 24, 32, 40, 39, 38, 29, 20, 11, 19, 28, 37});
+constexpr auto fragment4 = std::to_array<SnakeCell>({12, 22, 13, 5, 15, 25, 34, 26, 35, 44, 43, 42, 33, 24, 14, 23, 32, 41, 31, 21, 30, 39, 29, 20, 28});
+constexpr auto fragment5 = std::to_array<SnakeCell>({13, 22, 23, 24, 25, 15, 5, 6, 7, 16, 26, 34, 42, 41, 40, 32, 31, 39, 30, 21, 12, 20, 28, 29, 37});
+constexpr auto fragment6 = std::to_array<SnakeCell>({4, 5, 13, 12, 22, 14, 15, 16, 25, 33, 43, 42, 41, 40, 32, 24, 23, 31, 39, 30, 21, 20, 19, 29, 38, 37});
+constexpr auto fragment7 = std::to_array<SnakeCell>({11, 12, 22, 13, 23, 33, 34, 24, 14, 6, 7, 8, 17, 16, 15, 25, 35, 44, 43, 42, 32, 31, 30, 29, 20, 28});
+constexpr auto fragment8 = std::to_array<SnakeCell>({13, 22, 23, 24, 25, 15, 5, 6, 7, 16, 26, 34, 42, 33, 41, 32, 31, 30, 20, 12, 11, 19, 29, 39, 38, 37});
+constexpr auto marker = std::to_array<SnakeCell>({12, 22, 13, 5, 15, 25, 34, 26, 35, 44, 43, 42, 41, 33, 24, 32, 40, 39, 31, 21, 11, 20, 29, 38, 37});
 constexpr std::array<std::span<const SnakeCell>, 9> continuations{fragment0, fragment1, fragment2, fragment3, fragment4,
                                                                   fragment5, fragment6, fragment7, fragment8};
 
 size_t sample(std::mt19937 &random, size_t count) { return std::uniform_int_distribution<size_t>(0, count - 1)(random); }
 
-bool adjacent(SnakeCell a, SnakeCell b) { return std::abs(a % snakeColumns - b % snakeColumns) + std::abs(a / snakeColumns - b / snakeColumns) == 1; }
+struct Step {
+  int x, y;
+  bool operator==(const Step &) const = default;
+};
 
-bool turnsRight(int from, int to) {
-  return (from == 1 && to == -snakeColumns) || (from == -snakeColumns && to == -1) || (from == -1 && to == snakeColumns) || (from == snakeColumns && to == 1);
-}
+Step stepBetween(SnakeCell start, SnakeCell end) { return {end % snakeColumns - start % snakeColumns, end / snakeColumns - start / snakeColumns}; }
 
 std::vector<SnakeCell> stitchRoute(std::mt19937 &random, size_t minimum, bool fallback) {
   const size_t regularCount = continuations.size();
@@ -71,8 +69,8 @@ std::vector<SnakeCell> stitchRoute(std::mt19937 &random, size_t minimum, bool fa
 
 bool SnakeRouteQuality::meetsLimits(size_t steps) const {
   const auto turns = static_cast<size_t>(leftTurns + rightTurns);
-  return legal && !repeatedLoop && 100 * turns >= 25 * steps && 100 * turns <= 65 * steps && 5 * static_cast<size_t>(leftTurns) >= turns &&
-         5 * static_cast<size_t>(rightTurns) >= turns && longestStraight <= 6 && longestTurning <= 5;
+  return legal && diagonalSteps > 0 && !repeatedLoop && 100 * turns >= 25 * steps && 100 * turns <= 65 * steps && 5 * static_cast<size_t>(leftTurns) >= turns &&
+         5 * static_cast<size_t>(rightTurns) >= turns && longestStraight <= 4 && longestTurning <= 5;
 }
 
 SnakeRouteQuality inspectSnakeRoute(std::span<const SnakeCell> cells) {
@@ -86,18 +84,28 @@ SnakeRouteQuality inspectSnakeRoute(std::span<const SnakeCell> cells) {
   std::uint64_t occupied = 0;
   for (size_t i = 0; i < cells.size() + snakeLength - 1; ++i) {
     const auto cell = ring[i];
-    if (cell >= snakeColumns * snakeRows || !adjacent(cell, ring[i + 1])) return result;
+    const auto step = stepBetween(cell, ring[i + 1]);
+    if (cell >= snakeColumns * snakeRows || std::max(std::abs(step.x), std::abs(step.y)) != 1) return result;
     if (i >= snakeLength) occupied &= ~(std::uint64_t{1} << ring[i - snakeLength]);
     const auto bit = std::uint64_t{1} << cell;
     if (occupied & bit) return result;
     occupied |= bit;
+    if (step.x != 0 && step.y != 0 && i < cells.size()) {
+      ++result.diagonalSteps;
+      // The opposite diagonal of this grid square is the only segment that can cross this one.
+      const int otherX = cell + step.x, otherY = cell + step.y * snakeColumns;
+      for (int gap = 2; gap < snakeLength - 1; ++gap) {
+        const auto a = ring[i + gap], b = ring[i + gap + 1];
+        if ((a == otherX && b == otherY) || (a == otherY && b == otherX)) return result;
+      }
+    }
   }
   result.legal = true;
 
-  int previous = cells.front() - cells.back();
+  auto previous = stepBetween(cells.back(), cells.front());
   int straight = 0, turning = 0;
   for (size_t i = 0; i < cells.size() + 6; ++i) {
-    const int direction = ring[i + 1] - ring[i];
+    const auto direction = stepBetween(ring[i], ring[i + 1]);
     if (direction == previous) {
       ++straight;
       turning = 0;
@@ -105,7 +113,7 @@ SnakeRouteQuality inspectSnakeRoute(std::span<const SnakeCell> cells) {
       straight = 1;
       ++turning;
       if (i < cells.size()) {
-        if (turnsRight(previous, direction))
+        if (previous.x * direction.y - previous.y * direction.x < 0)
           ++result.rightTurns;
         else
           ++result.leftTurns;
